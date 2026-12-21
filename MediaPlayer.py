@@ -1,6 +1,10 @@
 import abc
 import logging
 import getpass
+import pathlib
+import sys
+import os
+import sqlite3
 import plexapi.playlist
 import plexapi.audio
 from plexapi.exceptions import BadRequest, NotFound
@@ -57,7 +61,8 @@ class MediaPlayer(abc.ABC):
 		return rating * 5
 
 	def get_native_rating(self, normed_rating):
-		return normed_rating * self.rating_maximum
+		# Both native scales are integers; round so 0.55*100 doesn't store 55.00000000000001
+		return int(round(normed_rating * self.rating_maximum))
 
 	def get_normed_rating(self, rating: Optional[float]):
 		if (rating or 0) <= 0:
@@ -138,6 +143,7 @@ class MediaMonkey(MediaPlayer):
 		self.conn = None
 		self.cursor = None
 		self.db_path = None
+		self.read_only = True
 
 	@staticmethod
 	def name():
@@ -154,39 +160,32 @@ class MediaMonkey(MediaPlayer):
 		:param db_path: Path to MM.DB file. If None, attempts to auto-detect.
 		"""
 		self.logger.info('Connecting to local player {} database'.format(self.name()))
-		import sqlite3
-		import os
 		
 		# Auto-detect database location if not provided
 		if db_path is None:
-			# Try MediaMonkey 5.x location
+			# Prefer MediaMonkey 4.x; fall back to 5.x, which is experimental
 			appdata = os.getenv('APPDATA')
 			if appdata:
+				mm4_path = os.path.join(appdata, 'MediaMonkey', 'MM.DB')
 				mm5_path = os.path.join(appdata, 'MediaMonkey5', 'MM5.DB')
-				if os.path.exists(mm5_path):
+				if os.path.exists(mm4_path):
+					db_path = mm4_path
+					self.logger.info('Found MediaMonkey 4.x database at: {}'.format(db_path))
+				elif os.path.exists(mm5_path):
 					db_path = mm5_path
-					self.logger.info('Found MediaMonkey 5.x database at: {}'.format(db_path))
-			
-			# Try MediaMonkey 4.x location if 5.x not found
-			if db_path is None:
-				if appdata:
-					mm4_path = os.path.join(appdata, 'MediaMonkey', 'MM.DB')
-					if os.path.exists(mm4_path):
-						db_path = mm4_path
-						self.logger.info('Found MediaMonkey 4.x database at: {}'.format(db_path))
-				
+					self.logger.warning('Found MediaMonkey 5.x database at: {}. MediaMonkey 5 support is experimental and untested.'.format(db_path))
 		
 		if db_path is None or not os.path.exists(db_path):
 			self.logger.error('MediaMonkey database not found. Please specify the path with --db-path.')
 			self.logger.error('Typical locations:')
 			self.logger.error('  MediaMonkey 4.x: %APPDATA%\\MediaMonkey\\MM.DB')
-			self.logger.error('  MediaMonkey 5.x: %LOCALAPPDATA%\\MediaMonkey\\DB\\MM.DB')
-			exit(1)
+			self.logger.error('  MediaMonkey 5.x: %APPDATA%\\MediaMonkey5\\MM5.DB')
+			sys.exit(1)
 		
 		try:
 			self.db_path = db_path
 			# Open in read-only mode to prevent corruption and allow concurrent access
-			uri = 'file:{}?mode=ro'.format(db_path.replace('\\', '/'))
+			uri = pathlib.Path(db_path).resolve().as_uri() + '?mode=ro'
 			self.conn = sqlite3.connect(uri, uri=True)
 			self.conn.row_factory = sqlite3.Row  # Access columns by name
 			self.cursor = self.conn.cursor()
@@ -196,10 +195,10 @@ class MediaMonkey(MediaPlayer):
 			self.cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='Songs'")
 			if not self.cursor.fetchone():
 				self.logger.error('Invalid MediaMonkey database: Songs table not found')
-				exit(1)
+				sys.exit(1)
 		except Exception as e:
 			self.logger.error('Failed to connect to MediaMonkey database: {}'.format(e))
-			exit(1)
+			sys.exit(1)
 
 	def create_playlist(self, title, tracks):
 		raise NotImplementedError
@@ -304,7 +303,7 @@ class MediaMonkey(MediaPlayer):
 	def search_tracks(self, key: str, value: Union[bool, str]) -> List[AudioTag]:
 		"""
 		Search for tracks in MediaMonkey database
-		:param key: Search mode ('title', 'rating', 'query')
+		:param key: Search mode ('title' or 'rating')
 		:param value: Search value
 		:return: List of matching AudioTag objects
 		"""
@@ -318,44 +317,20 @@ class MediaMonkey(MediaPlayer):
 			query = """
 				SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
 				FROM Songs
-				WHERE SongTitle = ?
+				WHERE SongTitle = ? COLLATE NOCASE
 			"""
 			self.logger.debug(f'Searching for tracks with title: {value}')
 			self.cursor.execute(query, (value,))
 			
 		elif key == "rating":
-			# Search by rating
-			if value is True:
-				# Get all rated tracks
-				query = """
-					SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
-					FROM Songs
-					WHERE Rating > 0
-				"""
-				self.logger.info('Reading tracks from the {} player'.format(self.name()))
-				self.cursor.execute(query)
-			else:
-				# Custom rating condition (e.g., "> 50", "= 100")
-				query = f"""
-					SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
-					FROM Songs
-					WHERE Rating {value}
-				"""
-				self.logger.debug(f'Executing rating query: Rating {value}')
-				self.cursor.execute(query)
-				
-		elif key == "query":
-			# Direct SQL query (advanced usage)
-			# Wrap in SELECT from Songs if not already a complete query
-			if not value.strip().upper().startswith('SELECT'):
-				query = f"""
-					SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
-					FROM Songs
-					WHERE {value}
-				"""
-			else:
-				query = value
-			self.logger.debug(f'Executing custom query: {query}')
+			if value is not True:
+				raise ValueError('Only value=True (all rated tracks) is supported for key "rating".')
+			query = """
+				SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
+				FROM Songs
+				WHERE Rating > 0
+			"""
+			self.logger.info('Reading tracks from the {} player'.format(self.name()))
 			self.cursor.execute(query)
 			
 		else:
@@ -382,19 +357,16 @@ class MediaMonkey(MediaPlayer):
 			self.format(track), self.get_5star_rating(rating))
 		)
 		if not self.dry_run:
-			# Check if database is read-only
-			if 'mode=ro' in str(self.db_path):
-				self.logger.error('Cannot update ratings: database opened in read-only mode')
-				self.logger.error('Restart with write access or close MediaMonkey')
-				return
-			
 			try:
-				# Reopen connection with write access if needed
-				if self.conn and not self.conn.execute("PRAGMA query_only").fetchone()[0] == 0:
+				# connect() opens the database read-only; reopen it writable on first write.
+				# Open the new connection before closing the old one, so a failure leaves a usable connection.
+				if self.read_only:
+					new_conn = sqlite3.connect(self.db_path)
+					new_conn.row_factory = sqlite3.Row
 					self.conn.close()
-					self.conn = sqlite3.connect(self.db_path)
-					self.conn.row_factory = sqlite3.Row
+					self.conn = new_conn
 					self.cursor = self.conn.cursor()
+					self.read_only = False
 				
 				native_rating = self.get_native_rating(rating)
 				query = """
@@ -410,7 +382,10 @@ class MediaMonkey(MediaPlayer):
 				self.logger.error('Failed to update rating: {} (Is MediaMonkey running?)'.format(e))
 			except Exception as e:
 				self.logger.error('Unexpected error updating rating: {}'.format(e))
-				self.conn.rollback()
+				try:
+					self.conn.rollback()
+				except sqlite3.Error:
+					pass
 	
 	def __del__(self):
 		"""Close database connection on cleanup"""
@@ -465,7 +440,7 @@ class PlexPlayer(MediaPlayer):
 				connection_attempts_left -= 1
 		if connection_attempts_left == 0 or self.account is None:
 			self.logger.error('Exiting after {} failed attempts ...'.format(self.maximum_connection_attempts))
-			exit(1)
+			sys.exit(1)
 
 		self.logger.info('Connecting to remote player {} on the server {}'.format(self.name(), server))
 		try:
@@ -474,7 +449,7 @@ class PlexPlayer(MediaPlayer):
 		except NotFound:
 			# This also happens if the user is not the owner of the server
 			self.logger.error('Error: Unable to connect')
-			exit(1)
+			sys.exit(1)
 
 		self.logger.info('Looking for music libraries')
 		music_libraries = {
@@ -485,7 +460,7 @@ class PlexPlayer(MediaPlayer):
 
 		if len(music_libraries) == 0:
 			self.logger.error('No music library found')
-			exit(1)
+			sys.exit(1)
 		elif len(music_libraries) == 1:
 			self.music_library = list(music_libraries.values())[0]
 			self.logger.debug('Found 1 music library')

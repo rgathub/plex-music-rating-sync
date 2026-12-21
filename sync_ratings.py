@@ -197,9 +197,9 @@ class PlexSync:
 	def sync_playlists(self):
 		if self.options.reverse:
 			raise NotImplementedError
-		playlists = self.local_player.read_playlists()
+		playlists = self.source_player.read_playlists()
 		playlist_pairs = [
-			PlaylistPair(self.local_player, self.remote_player, pl)
+			PlaylistPair(self.source_player, self.destination_player, pl)
 			for pl in playlists if not pl.is_auto_playlist]
 
 		if self.options.dry:

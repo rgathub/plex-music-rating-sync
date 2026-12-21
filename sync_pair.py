@@ -228,15 +228,15 @@ class TrackPair(SyncPair):
 
 class PlaylistPair(SyncPair):
 	# TODO: finish implementing playlist sync for MediaMonkey -> Plexfo
-	remote: [Playlist]
+	destination = None
 
-	def __init__(self, local_player, remote_player, local_playlist):
+	def __init__(self, source_player, destination_player, local_playlist):
 		"""
-		:type local_player: MediaPlayer.MediaPlayer
-		:type remote_player: MediaPlayer.PlexPlayer
+		:type source_player: MediaPlayer.MediaPlayer
+		:type destination_player: MediaPlayer.PlexPlayer
 		:type local_playlist: Playlist
 		"""
-		super(PlaylistPair, self).__init__(local_player, remote_player)
+		super(PlaylistPair, self).__init__(source_player, destination_player)
 		self.logger = logging.getLogger('PlexSync.TrackPair')
 		self.local = local_playlist
 
@@ -245,7 +245,7 @@ class PlaylistPair(SyncPair):
 		If the local playlist does not exist on the remote player, create it
 		:return: None
 		"""
-		self.remote = self.remote_player.find_playlist(title=self.local.name)
+		self.destination = self.destination_player.find_playlist(title=self.local.name)
 
 	def resolve_conflict(self):
 		raise NotImplementedError
@@ -261,17 +261,17 @@ class PlaylistPair(SyncPair):
 		:rtype: bool
 		"""
 		self.logger.info('Synchronizing playlist {}'.format(self.local.name))
-		track_pairs = [TrackPair(self.local_player, self.remote_player, track) for track in self.local.tracks]
+		track_pairs = [TrackPair(self.source_player, self.destination_player, track) for track in self.local.tracks]
 		for pair in track_pairs:
 			pair.match()
 
-		if self.remote is None:  # create a new playlist with all tracks
-			remote_tracks = [pair.remote for pair in track_pairs if pair.remote is not None]
-			self.remote = self.remote_player.create_playlist(self.local.name, remote_tracks)
+		if self.destination is None:  # create a new playlist with all tracks
+			remote_tracks = [pair.destination for pair in track_pairs if pair.destination is not None]
+			self.destination = self.destination_player.create_playlist(self.local.name, remote_tracks)
 		else:  # playlist already exists, check which items need to be updated
-			remote_tracks = self.remote.items()
+			remote_tracks = self.destination.items()
 			for pair in track_pairs:
-				if pair.remote not in remote_tracks:
-					self.remote_player.update_playlist(self.remote, pair.remote, True)
+				if pair.destination is not None and pair.destination not in remote_tracks:
+					self.destination_player.update_playlist(self.destination, pair.destination, True)
 
 		return True
