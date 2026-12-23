@@ -158,7 +158,7 @@ Only the end of the path is compared, so the players may see the files under dif
 
 **Matching by tags:**
 1. Searches destination for tracks matching artist and title
-2. Uses fuzzy string matching (`rapidfuzz`) to handle minor differences
+2. Uses fuzzy string matching (`difflib`) to handle minor differences
 3. Calculates similarity scores based on:
    - Artist name similarity
    - Album name similarity (with special handling for empty albums)
@@ -292,13 +292,12 @@ Represents a playlist:
 
 ### Core Libraries:
 - **PlexAPI** (≥4.18.3) - Plex Media Server communication
-- **RapidFuzz** - Fuzzy string matching for track matching
 - **ConfigArgParse** - Combined config file + CLI argument parsing
 
 ### Platform Requirements:
 - **Windows OS** (MediaMonkey is a Windows application; auto-detection looks under `%APPDATA%`)
 - **MediaMonkey v4.x** (v5.x is experimental and untested: its database uses a custom `IUNICODE` collation that Python's `sqlite3` lacks)
-- **Python 3.11+**
+- **Python 3.10+**
 
 ---
 

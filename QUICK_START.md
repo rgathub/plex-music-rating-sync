@@ -4,7 +4,7 @@
 
 Make sure you have:
 1. MediaMonkey v4.x installed (v5.x support is experimental and untested)
-2. Python 3.11+ installed
+2. Python 3.10+ installed
 3. A Plex Media Server with music library
 4. Your Plex authentication token
 

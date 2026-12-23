@@ -1,14 +1,35 @@
 import abc
+from difflib import SequenceMatcher
 from enum import Enum, auto
 import logging
 import re
 import unicodedata
 
-from rapidfuzz import fuzz
-
 from file_index import FileIndex
 from MediaPlayer import MediaPlayer
 from sync_items import AudioTag
+
+
+def similarity_ratio(a, b):
+	"""
+	Determines how similar two texts are. A missing text (None) is similar to nothing.
+	:returns a similarity rating [0, 100]
+	:rtype: int
+	"""
+	if a is None or b is None:
+		return 0
+	return round(100 * SequenceMatcher(None, a, b).ratio())
+
+
+def word_set_ratio(a, b):
+	"""Like similarity_ratio, but ignores the order of words, and is 100 if one text contains all words of the other"""
+	a, b = set(a.split()), set(b.split())
+	common = ' '.join(sorted(a & b))
+	all_a, all_b = (' '.join([common] + sorted(words)).strip() for words in (a - b, b - a))
+	scores = [similarity_ratio(all_a, all_b)]
+	if common:
+		scores += [similarity_ratio(common, all_a), similarity_ratio(common, all_b)]
+	return max(scores)
 
 
 def normalize_name(name, drop_article=True):
@@ -131,9 +152,9 @@ class TrackPair(SyncPair):
 			return 100
 		else:
 			if self.destination_player.name() == "PlexPlayer":
-				return fuzz.ratio(self.source.album, destination.parentTitle)
+				return similarity_ratio(self.source.album, destination.parentTitle)
 			else:
-				return fuzz.ratio(self.source.album, destination.album)
+				return similarity_ratio(self.source.album, destination.album)
 
 	def both_albums_empty(self, destination=None):
 		if destination is None:
@@ -151,7 +172,7 @@ class TrackPair(SyncPair):
 		:rtype: int
 		"""
 		return max((
-			fuzz.ratio(a, b)
+			similarity_ratio(a, b)
 			for source_artist in self.known_artists(self.source.artist, self.source.track_artist)
 			for candidate_artist in self.candidate_artists(candidate)
 			for a in split_artists(source_artist)
@@ -177,7 +198,7 @@ class TrackPair(SyncPair):
 			return False
 		a, b = normalize_album(self.source.album), normalize_album(album)
 		# Volumes of a series differ in nothing but their number
-		return re.findall(r'\d+', a) == re.findall(r'\d+', b) and fuzz.ratio(a, b) >= self.name_agreement_threshold
+		return re.findall(r'\d+', a) == re.findall(r'\d+', b) and similarity_ratio(a, b) >= self.name_agreement_threshold
 
 	def titles_agree(self, candidate):
 		return normalize_title(self.source.title or '') == normalize_title(candidate.title or '')
@@ -204,7 +225,7 @@ class TrackPair(SyncPair):
 			if number and self.source.track == number:
 				return True
 			return any(
-				fuzz.token_set_ratio(a, b) >= self.name_agreement_threshold
+				word_set_ratio(a, b) >= self.name_agreement_threshold
 				for source_artist in source_artists for candidate_artist in candidate_artists
 				for a in split_artists(source_artist) for b in split_artists(candidate_artist))
 		album = self.candidate_album(candidate)
@@ -265,7 +286,7 @@ class TrackPair(SyncPair):
 			return 0
 		# On equal scores the last candidate wins, so put the most literal title and album name (the same edition) last
 		candidates = sorted(same_recordings, key=lambda candidate: (
-			fuzz.ratio(self.source.title, candidate.title), fuzz.ratio(self.source.album, self.candidate_album(candidate))))
+			similarity_ratio(self.source.title, candidate.title), similarity_ratio(self.source.album, self.candidate_album(candidate))))
 		scores = [self.similarity(candidate) for candidate in candidates]
 		score = max(scores)
 		best = [candidate for candidate, value in zip(candidates, scores) if value == score][-1]
@@ -370,7 +391,7 @@ class TrackPair(SyncPair):
 		else:
 			track_number = candidate.track
 		scores = [
-			100. if self.titles_agree(candidate) else fuzz.ratio(self.source.title, candidate.title),
+			100. if self.titles_agree(candidate) else similarity_ratio(self.source.title, candidate.title),
 			self.artists_similarity(candidate),
 			100. if self.source.track == track_number else 0.,
 			self.albums_similarity(destination=candidate)]

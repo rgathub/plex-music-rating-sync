@@ -285,5 +285,20 @@ class ReverseFileMatchingTest(unittest.TestCase):
 		self.assertIs(pair.destination, destination)
 
 
+class NameSimilarityTest(unittest.TestCase):
+	def match(self, source_artist, candidate_artist):
+		player = PlexPlayer()
+		player.search_tracks = lambda key, value: [PlexTrack('Song', candidate_artist, 'Zed')]
+		pair = TrackPair(MediaMonkey(), player, tag('Song', source_artist, 'Alpha'))
+		pair.match()
+		return pair.destination is not None
+
+	def test_rounds_the_similarity_before_comparing_it(self):
+		self.assertTrue(self.match('Sadhana Sargam', 'Sadhona Sargamy'))  # 89.7
+
+	def test_scattered_common_letters_do_not_make_names_similar(self):
+		self.assertFalse(self.match('Hariharan Subramaniam', 'Haiiharin Subramaniam'))
+
+
 if __name__ == '__main__':
 	unittest.main()
