@@ -6,7 +6,7 @@ from file_index import FileIndex
 class FileIndexTest(unittest.TestCase):
 	def find(self, files, path, size):
 		"""Indexes one track per (path, size) and returns the position of the track that was found"""
-		return FileIndex((position, [file]) for position, file in enumerate(files)).find(path, size)
+		return FileIndex((position, [file]) for position, file in enumerate(files)).find(path, size)[0]
 
 	def test_finds_same_name_and_size_across_path_styles(self):
 		files = [('/data/Music/Pop/other.mp3', 10), ('/data/Music/Pop/Song.mp3', 10)]
@@ -38,7 +38,19 @@ class FileIndexTest(unittest.TestCase):
 
 	def test_track_with_two_identical_files_is_one_track(self):
 		index = FileIndex([('track', [('/m/One/song.mp3', 10), ('/m/Two/song.mp3', 10)])])
-		self.assertEqual(index.find('C:\\x\\song.mp3', 10), 'track')
+		self.assertEqual(index.find('C:\\x\\song.mp3', 10), ('track', True))
+
+	def test_tells_whether_the_size_confirms_the_match(self):
+		index = FileIndex([('track', [('/m/One/song.mp3', 10)])])
+		self.assertEqual(index.find('C:\\m\\One\\song.mp3', 10), ('track', True))
+		self.assertEqual(index.find('C:\\m\\One\\song.mp3', 12), ('track', False))
+
+	def test_does_not_guess_when_size_and_folder_point_to_different_files(self):
+		self.assertIsNone(self.find([('/m/One/song.mp3', 11), ('/m/Two/song.mp3', 10)], 'C:\\m\\One\\song.mp3', 10))
+
+	def test_does_not_guess_when_none_of_several_equal_files_is_in_the_folder(self):
+		files = [('/m/One/song.mp3', 11), ('/m/Two/song.mp3', 10), ('/m/Three/song.mp3', 10)]
+		self.assertIsNone(self.find(files, 'C:\\m\\One\\song.mp3', 10))
 
 
 if __name__ == '__main__':

@@ -8,6 +8,18 @@ from plexapi.playlist import Playlist
 from MediaPlayer import PlexPlayer
 
 
+class PartialTrack:
+	"""Like plexapi, sends a request when an attribute without a value is read"""
+	def __init__(self, **attributes):
+		self.__dict__.update(attributes)
+
+	def __getattribute__(self, name):
+		value = object.__getattribute__(self, name)
+		if value is None:
+			raise AssertionError('reading {} sends a request'.format(name))
+		return value
+
+
 class ConnectTest(unittest.TestCase):
 	def connect(self, prompted=(), **credentials):
 		"""Signs in while plex.tv rejects everything. Returns the credentials that were tried."""
@@ -64,6 +76,23 @@ class TrackFilesTest(unittest.TestCase):
 		tag = PlexPlayer().read_track_metadata(track)
 		self.assertEqual(str(tag), ' -  - ')
 		self.assertIsNone(tag.file_path)
+
+	def test_metadata_includes_every_file(self):
+		parts = [types.SimpleNamespace(file='/m/a.flac', size=1), types.SimpleNamespace(file='/m/a.mp3', size=2)]
+		track = types.SimpleNamespace(
+			title='Song', grandparentTitle='Artist', parentTitle='Album', index=1, userRating=6.0, key='/library/1',
+			media=[types.SimpleNamespace(parts=parts)])
+		self.assertEqual(PlexPlayer().read_track_metadata(track).files, [('/m/a.flac', 1), ('/m/a.mp3', 2)])
+
+
+class RequestsTest(unittest.TestCase):
+	def test_formatting_an_untagged_track_sends_no_request(self):
+		self.assertEqual(PlexPlayer.format(PartialTrack(title='Song', grandparentTitle='Artist', parentTitle=None)), 'Artist -  - Song')
+
+	def test_remembers_the_written_rating(self):
+		track = types.SimpleNamespace(title='Song', grandparentTitle='A', parentTitle='B', userRating=4.0, edit=mock.Mock())
+		PlexPlayer().update_rating(track, 0.8)
+		self.assertEqual(track.userRating, 8)
 
 
 if __name__ == '__main__':

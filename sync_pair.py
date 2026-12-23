@@ -213,15 +213,23 @@ class TrackPair(SyncPair):
 
 	def find_by_file(self):
 		"""
-		Finds the destination track that is stored in the same file. Known titles have to agree as well, because
-		unrelated files can share a name, and one file can contain several songs.
+		Finds the destination track that is stored in the same file. Known titles have to agree as well, because one
+		file can contain several songs. If the size differs, the tags have to confirm that it is the same recording,
+		because folders like 'Greatest Hits' and names like '01 Intro.mp3' are common.
 		"""
 		if self.file_index is None:
 			return None
-		track = self.file_index.find(self.source.file_path, self.source.file_size)
-		if track is None or (self.source.title and track.title and not self.titles_agree(track)):
-			return None
-		return track
+		for path, size in self.source.files:
+			track, same_size = self.file_index.find(path, size)
+			if track is None:
+				continue
+			if same_size:
+				confirmed = not self.source.title or not track.title or self.titles_agree(track)
+			else:
+				confirmed = self.is_same_recording(track)
+			if confirmed:
+				return track
+		return None
 
 	def match(self, candidates=None, match_threshold=50):
 		# TODO: threshold should be configurable

@@ -150,8 +150,9 @@ Manages synchronization of individual tracks:
 **Matching by file (`file_index.py`):**
 The destination library is read once, and a track is matched to the one stored in the same file:
 1. The file name and size are the same
-2. If that finds no or several tracks, the file name and its folder are the same
-3. The titles have to agree, unless one is missing
+2. The folder decides between several such files. If size and folder point to different files, tags are used instead
+3. If no file has the same size, the file name and its folder have to be the same, and the title and artist or album have to agree
+4. The titles always have to agree, unless one is missing and the size is the same
 
 Only the end of the path is compared, so the players may see the files under different roots, like `D:\Music` and `/data/Music`. If no single track is found, tags are used.
 

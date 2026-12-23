@@ -251,5 +251,39 @@ class FileMatchingTest(unittest.TestCase):
 		self.assertIs(pair.destination, same_tags)
 
 
+class ChangedFileMatchingTest(unittest.TestCase):
+	"""Folder and file name are the same, but not the size"""
+
+	def match(self, source, candidate):
+		source.file_path, source.file_size = 'C:\\m\\Greatest Hits\\01 Intro.mp3', 100
+		player = PlexPlayer()
+		player.search_tracks = lambda key, value: []
+		index = FileIndex([(candidate, [('/data/Greatest Hits/01 Intro.mp3', 200)])])
+		pair = TrackPair(MediaMonkey(), player, source, index)
+		pair.match()
+		return pair
+
+	def test_accepts_the_same_artist(self):
+		candidate = PlexTrack('Intro', 'The xx', 'Other')
+		self.assertIs(self.match(tag('Intro', 'The xx', 'Greatest Hits'), candidate).destination, candidate)
+
+	def test_rejects_another_artist(self):
+		self.assertIsNone(self.match(tag('Intro', 'Alt-J', 'One'), PlexTrack('Intro', 'The xx', 'Two')).destination)
+
+	def test_rejects_a_missing_title(self):
+		self.assertIsNone(self.match(tag('', 'Artist', 'Album'), PlexTrack('Hotel California', 'Artist', 'Album')).destination)
+
+
+class ReverseFileMatchingTest(unittest.TestCase):
+	def test_any_file_of_a_plex_track_identifies_the_mediamonkey_track(self):
+		source = tag('Song', 'Artist', 'Album')
+		source.file_path, source.file_size, source.other_files = '/data/Song.flac', 20, [('/data/Song.mp3', 10)]
+		destination = tag('Song', '', '')
+		index = FileIndex([(destination, [('C:\\m\\Song.mp3', 10)])])
+		pair = TrackPair(PlexPlayer(), MediaMonkey(), source, index)
+		pair.match()
+		self.assertIs(pair.destination, destination)
+
+
 if __name__ == '__main__':
 	unittest.main()

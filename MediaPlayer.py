@@ -98,7 +98,7 @@ class MediaPlayer(abc.ABC):
 		:return: the files of a track found by this player
 		:rtype: list of (path, size in bytes)
 		"""
-		return [(track.file_path, track.file_size)]
+		return track.files
 
 	@abc.abstractmethod
 	def find_playlist(self, **nargs):
@@ -418,6 +418,7 @@ class MediaMonkey(MediaPlayer):
 				if self.cursor.rowcount == 0:
 					raise LookupError('track ID {} does not exist'.format(track.ID))
 				self.conn.commit()
+				track.rating = rating
 				self.logger.debug('Successfully updated rating for track ID {}'.format(track.ID))
 				
 			except Exception as e:
@@ -457,8 +458,8 @@ class PlexPlayer(MediaPlayer):
 		# TODO maybe makes more sense to create a track class and make utility functions for __str__, artist, album, title, etc
 		if isinstance(track, AudioTag):
 			return ' - '.join([track.artist, track.album, track.title])
-		# track.artist() and track.album() would each send a request to the server
-		return ' - '.join([track.grandparentTitle or '', track.parentTitle or '', track.title or ''])
+		# track.artist() and track.album() would each send a request to the server, and so does reading an empty attribute
+		return ' - '.join([vars(track).get(name) or '' for name in ('grandparentTitle', 'parentTitle', 'title')])
 
 	def connect(self, server, username, password='', token=''):
 		self.logger.info(f'Connecting to the Plex Server {server} with username {username}.')
@@ -522,9 +523,10 @@ class PlexPlayer(MediaPlayer):
 			self.music_library = music_libraries[int(choice)]
 
 	def read_track_metadata(self, track: plexapi.audio.Track) -> AudioTag:
-		file_path, file_size = next(iter(self.track_files(track)), (None, None))
-		tag = AudioTag(artist=track.grandparentTitle or '', album=track.parentTitle or '', title=track.title or '', file_path=file_path)
-		tag.file_size = file_size
+		files = self.track_files(track) or [(None, None)]
+		tag = AudioTag(artist=track.grandparentTitle or '', album=track.parentTitle or '', title=track.title or '', file_path=files[0][0])
+		tag.file_size = files[0][1]
+		tag.other_files = files[1:]
 		tag.rating = self.get_normed_rating(track.userRating)
 		tag.track = track.index
 		# Read via vars(), because plexapi reloads the track from the server when an attribute is None
@@ -616,6 +618,7 @@ class PlexPlayer(MediaPlayer):
 		if not self.dry_run:
 			try:
 				track.edit(**{'userRating.value': self.get_native_rating(rating)})
+				track.userRating = self.get_native_rating(rating)  # the library is only read once
 			except AttributeError:
 				song = [s for s in self.music_library.searchTracks(title=track.title) if s.key == track.ID][0]
 				song.edit(**{'userRating.value': self.get_native_rating(rating)})

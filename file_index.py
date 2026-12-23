@@ -35,14 +35,17 @@ class FileIndex:
 
 	def find(self, path, size):
 		"""
-		:return: the only track whose file has the same name and size. The folder decides between several,
-			and replaces the size if that differs, for example because tags were edited. None if there is no single track.
+		Looks for the only track whose file has the same name and size. The folder decides between several, and
+		replaces the size if that differs, for example because tags were edited.
+		:return: (track, whether the size is the same as well), or (None, False) if there is no single track
 		"""
 		if not path:
-			return None
+			return None, False
 		folder, name = self._folder_and_name(path)
-		found = self._by_size.get((name, size), set()) if size else set()
+		same_size = self._by_size.get((name, size), set()) if size else set()
+		same_folder = self._by_folder.get((folder, name), set())
+		# If size and folder point to different files, neither can be trusted
+		found = same_size & same_folder if same_size and same_folder else same_size or same_folder
 		if len(found) != 1:
-			same_folder = self._by_folder.get((folder, name), set())
-			found = found & same_folder if found else same_folder
-		return self._tracks[next(iter(found))] if len(found) == 1 else None
+			return None, False
+		return self._tracks[next(iter(found))], bool(same_size)

@@ -110,6 +110,7 @@ class UpdateRatingTest(MediaMonkeyTest):
 		self.player.update_rating(self.track, 0.8)
 		self.assertEqual(self.player.read_track_metadata(self.track).rating, 0.8)
 		self.assertEqual(self.player.failed_updates, 0)
+		self.assertEqual(self.track.rating, 0.8)
 
 	def test_counts_a_failed_write(self):
 		other = sqlite3.connect(self.mm4)
