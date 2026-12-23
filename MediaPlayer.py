@@ -8,7 +8,7 @@ import os
 import sqlite3
 import plexapi.playlist
 import plexapi.audio
-from plexapi.exceptions import BadRequest, NotFound
+from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 from plexapi.myplex import MyPlexAccount
 import time
 from typing import List, Optional, Union
@@ -21,6 +21,7 @@ class MediaPlayer(abc.ABC):
 	dry_run = False
 	reverse = False
 	rating_maximum = 5
+	failed_updates = 0  # number of ratings that could not be written
 
 	@staticmethod
 	@abc.abstractmethod
@@ -392,13 +393,15 @@ class MediaMonkey(MediaPlayer):
 					WHERE ID = ?
 				"""
 				self.cursor.execute(query, (native_rating, track.ID))
+				if self.cursor.rowcount == 0:
+					raise LookupError('track ID {} does not exist'.format(track.ID))
 				self.conn.commit()
 				self.logger.debug('Successfully updated rating for track ID {}'.format(track.ID))
 				
-			except sqlite3.OperationalError as e:
-				self.logger.error('Failed to update rating: {} (Is MediaMonkey running?)'.format(e))
 			except Exception as e:
-				self.logger.error('Unexpected error updating rating: {}'.format(e))
+				self.failed_updates += 1
+				hint = ' (Is MediaMonkey running?)' if isinstance(e, sqlite3.OperationalError) else ''
+				self.logger.error('Failed to update rating of track "{}": {}{}'.format(self.format(track), e, hint))
 				try:
 					self.conn.rollback()
 				except sqlite3.Error:
@@ -451,6 +454,13 @@ class PlexPlayer(MediaPlayer):
 			except NotFound:
 				print(f'Username {username}, password or token wrong for server {server}.')
 				password = ''
+				connection_attempts_left -= 1
+			except Unauthorized as error:
+				if not password:
+					self.logger.error('The Plex token was rejected: {}'.format(error))
+					sys.exit(1)
+				self.logger.warning('Failed to sign in as {}: {}. With two-factor authentication, use --token instead.'.format(username, error))
+				password = ''  # ask again instead of repeating the wrong password
 				connection_attempts_left -= 1
 			except BadRequest as error:
 				self.logger.warning('Failed to connect: {}'.format(error))
@@ -567,7 +577,7 @@ class PlexPlayer(MediaPlayer):
 		else:
 			self.logger.debug('Removing {} from playlist {}'.format(self.format(track), playlist.title))
 			if not self.dry_run:
-				playlist.removeItem(track)
+				playlist.removeItems(track)
 
 	def update_rating(self, track, rating):
 		self.logger.debug('Updating rating of track "{}" to {} stars'.format(
