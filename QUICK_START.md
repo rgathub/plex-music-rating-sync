@@ -10,7 +10,7 @@ Make sure you have:
 
 ## Installation
 
-1. **Update dependencies** (pypiwin32 is now removed):
+1. **Install the dependencies:**
 ```bash
 pip install -r requirements.txt
 ```
@@ -220,7 +220,7 @@ SELECT COUNT(*) FROM Songs WHERE Rating > 0;  # Count rated tracks
 ## Getting Help
 
 If you encounter issues:
-1. Check [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for detailed troubleshooting
+1. Check [Common Issues and Solutions](#common-issues-and-solutions) above
 2. Review logs in `sync_ratings.log`
 3. Open an issue on GitHub with:
    - MediaMonkey version
