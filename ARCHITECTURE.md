@@ -158,7 +158,7 @@ Only the end of the path is compared, so the players may see the files under dif
 
 **Matching by tags:**
 1. Searches destination for tracks matching artist and title
-2. Uses fuzzy string matching (`fuzzywuzzy`) to handle minor differences
+2. Uses fuzzy string matching (`rapidfuzz`) to handle minor differences
 3. Calculates similarity scores based on:
    - Artist name similarity
    - Album name similarity (with special handling for empty albums)
@@ -291,16 +291,14 @@ Represents a playlist:
 ## Dependencies
 
 ### Core Libraries:
-- **PlexAPI** (≥4.6.0) - Plex Media Server communication
-- **fuzzywuzzy** - Fuzzy string matching for track matching
-- **python-Levenshtein** (optional) - Performance boost for fuzzy matching
-- **numpy** - Numerical operations for similarity calculations
+- **PlexAPI** (≥4.18.3) - Plex Media Server communication
+- **RapidFuzz** - Fuzzy string matching for track matching
 - **ConfigArgParse** - Combined config file + CLI argument parsing
 
 ### Platform Requirements:
 - **Windows OS** (MediaMonkey is a Windows application; auto-detection looks under `%APPDATA%`)
 - **MediaMonkey v4.x** (v5.x is experimental and untested: its database uses a custom `IUNICODE` collation that Python's `sqlite3` lacks)
-- **Python 3.6+**
+- **Python 3.11+**
 
 ---
 
@@ -409,7 +407,7 @@ Represents a playlist:
 
 ### Bottlenecks:
 1. **Fuzzy Matching:** Computationally expensive for large libraries
-   - Mitigated by python-Levenshtein optimization
+   - Mitigated by matching by file first
 2. **Network Latency:** Plex API calls over network
 3. **Database Locking:** Rating updates can fail with "database is locked" while MediaMonkey is running
 

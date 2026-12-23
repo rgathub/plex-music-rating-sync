@@ -1,14 +1,14 @@
 import abc
 from enum import Enum, auto
-from fuzzywuzzy import fuzz
 import logging
-import numpy as np
 import re
 import unicodedata
 
+from rapidfuzz import fuzz
+
 from file_index import FileIndex
 from MediaPlayer import MediaPlayer
-from sync_items import Playlist, AudioTag
+from sync_items import AudioTag
 
 
 def normalize_name(name, drop_article=True):
@@ -204,7 +204,7 @@ class TrackPair(SyncPair):
 			if number and self.source.track == number:
 				return True
 			return any(
-				fuzz.token_set_ratio(a, b, force_ascii=False) >= self.name_agreement_threshold
+				fuzz.token_set_ratio(a, b) >= self.name_agreement_threshold
 				for source_artist in source_artists for candidate_artist in candidate_artists
 				for a in split_artists(source_artist) for b in split_artists(candidate_artist))
 		album = self.candidate_album(candidate)
@@ -266,17 +266,17 @@ class TrackPair(SyncPair):
 		# On equal scores the last candidate wins, so put the most literal title and album name (the same edition) last
 		candidates = sorted(same_recordings, key=lambda candidate: (
 			fuzz.ratio(self.source.title, candidate.title), fuzz.ratio(self.source.album, self.candidate_album(candidate))))
-		scores = np.array([self.similarity(candidate) for candidate in candidates])
-		ranks = scores.argsort(kind='stable')
-		score = scores[ranks[-1]]
+		scores = [self.similarity(candidate) for candidate in candidates]
+		score = max(scores)
+		best = [candidate for candidate, value in zip(candidates, scores) if value == score][-1]
 		if score < match_threshold:
 			self.sync_state = SyncState.ERROR
 			self.logger.debug('Score of best candidate {} is too low: {} < {}'.format(
-				self.destination_player.format(candidates[ranks[-1]]), score, match_threshold
+				self.destination_player.format(best), score, match_threshold
 			))
 			return 0
 
-		self.destination = candidates[ranks[-1]]
+		self.destination = best
 		self.logger.debug('Found match with score {} for {}: {}'.format(
 			score, self.source, self.destination_player.format(self.destination)
 		))
@@ -366,18 +366,15 @@ class TrackPair(SyncPair):
 		:rtype: float
 		"""
 		if self.destination_player.name() == "PlexPlayer":
-			scores = np.array([
-				100. if self.titles_agree(candidate) else fuzz.ratio(self.source.title, candidate.title),
-				self.artists_similarity(candidate),
-				100. if self.source.track == candidate.index else 0.,
-				self.albums_similarity(destination=candidate)])
+			track_number = candidate.index
 		else:
-			scores = np.array([
-				100. if self.titles_agree(candidate) else fuzz.ratio(self.source.title, candidate.title),
-				self.artists_similarity(candidate),
-				100. if self.source.track == candidate.track else 0.,
-				self.albums_similarity(destination=candidate)])
-		return np.average(scores)
+			track_number = candidate.track
+		scores = [
+			100. if self.titles_agree(candidate) else fuzz.ratio(self.source.title, candidate.title),
+			self.artists_similarity(candidate),
+			100. if self.source.track == track_number else 0.,
+			self.albums_similarity(destination=candidate)]
+		return sum(scores) / len(scores)
 
 	def sync(self, force=False):
 		if self.rating_destination <= 0.0 or force:

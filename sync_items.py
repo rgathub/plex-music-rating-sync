@@ -9,7 +9,6 @@ class AudioTag(object):
 		self.track_artist = ''  # set when the track's own artist differs from the album artist
 		self.title = title
 		self.rating = 0
-		self.genre = ''
 		self.file_path = file_path
 		self.file_size = None  # in bytes
 		self.other_files = []  # further (path, size) versions of the same track

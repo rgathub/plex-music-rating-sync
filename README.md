@@ -18,11 +18,9 @@ This project aims to provide a simple sync tool that synchronizes the track rati
 * Windows
 * [MediaMonkey](http://www.mediamonkey.com/) v4.x. Support for v5.x is experimental and untested.
 * _Plex Media Server_ (PMS)
-* Python 3.6 or higher with packages:
-    * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.6.0 or newer
-    * [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy): for fuzzy string matching
-    * [python-Levenshtein](https://github.com/miohtama/python-Levenshtein) (optional): to improve performance of `fuzzywuzzy`
-    * [numpy](https://pypi.org/project/numpy/)
+* Python 3.11 or higher with packages:
+    * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.18.3 or newer
+    * [RapidFuzz](https://pypi.org/project/RapidFuzz/): for fuzzy string matching
     * [ConfigArgParse](https://pypi.org/project/ConfigArgParse/)
 
 ## Installation
@@ -31,7 +29,7 @@ This project aims to provide a simple sync tool that synchronizes the track rati
    `git clone git@github.com:patzm/plex-music-rating-sync.git`
 2. `cd plex-music-rating-sync`
 3. Install all requirements
-   `pip3.6 install -r requirements.txt`
+   `pip install -r requirements.txt`
 
 ## How to run
 The main file is `sync_ratings.py`.
