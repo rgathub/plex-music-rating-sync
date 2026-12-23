@@ -9,7 +9,7 @@ from MediaPlayer import MediaMonkey
 # Column types, collation and the ParentPlaylist check are copied from real MM4/MM5 databases.
 SCHEMA = """
 CREATE TABLE Songs (ID INTEGER PRIMARY KEY AUTOINCREMENT, Artist TEXT COLLATE IUNICODE, Album TEXT COLLATE IUNICODE,
-	TrackNumber TEXT COLLATE IUNICODE, SongTitle TEXT COLLATE IUNICODE, SongPath TEXT COLLATE IUNICODE, Rating INTEGER);
+	TrackNumber TEXT COLLATE IUNICODE, SongTitle TEXT COLLATE IUNICODE, SongPath TEXT COLLATE IUNICODE, FileLength INTEGER, Rating INTEGER);
 CREATE TABLE Playlists (IDPlaylist INTEGER PRIMARY KEY AUTOINCREMENT, PlaylistName TEXT COLLATE IUNICODE,
 	ParentPlaylist INTEGER CHECK(ParentPlaylist>=0 AND ParentPlaylist<>IDPlaylist), IsAutoPlaylist INTEGER);
 CREATE TABLE PlaylistSongs (IDPlaylistSong INTEGER PRIMARY KEY AUTOINCREMENT, IDPlaylist INTEGER, IDSong INTEGER, SongOrder INTEGER);
@@ -26,7 +26,7 @@ def create_database(path, track_numbers=('1',)):
 	conn.executescript(SCHEMA)
 	for number in track_numbers:
 		conn.execute(
-			"INSERT INTO Songs (Artist, Album, TrackNumber, SongTitle, SongPath, Rating) VALUES ('A', 'B', ?, 'Song', ':\\a.mp3', 60)",
+			"INSERT INTO Songs (Artist, Album, TrackNumber, SongTitle, SongPath, FileLength, Rating) VALUES ('A', 'B', ?, 'Song', ':\\a.mp3', 1234, 60)",
 			(number,))
 	conn.executemany("INSERT INTO Playlists VALUES (?, ?, ?, ?)", [(1, 'rock', 0, 0), (2, 'Jazz', 0, 0), (3, 'Live', 1, 0)])
 	conn.execute("INSERT INTO PlaylistSongs (IDPlaylist, IDSong, SongOrder) VALUES (3, 1, 0)")
@@ -87,6 +87,17 @@ class ReadDatabaseTest(MediaMonkeyTest):
 		tracks = self.connect(self.mm4).search_tracks('rating', True)
 		self.assertEqual([t.track for t in tracks], [1, 7, 3, 0, 0, 0, 0])
 
+	def test_reads_all_tracks_with_their_files(self):
+		create_database(self.mm4, track_numbers=['1', '2'])
+		connection = REAL_CONNECT(self.mm4)
+		connection.execute('UPDATE Songs SET Rating = -1 WHERE ID = 2')
+		connection.commit()
+		connection.close()
+		player = self.connect(self.mm4)
+		tracks = player.read_all_tracks()
+		self.assertEqual([t.ID for t in tracks], [1, 2])
+		self.assertEqual(player.track_files(tracks[1]), [(':\\a.mp3', 1234)])
+
 
 class UpdateRatingTest(MediaMonkeyTest):
 	def setUp(self):
@@ -99,6 +110,7 @@ class UpdateRatingTest(MediaMonkeyTest):
 		self.player.update_rating(self.track, 0.8)
 		self.assertEqual(self.player.read_track_metadata(self.track).rating, 0.8)
 		self.assertEqual(self.player.failed_updates, 0)
+		self.assertEqual(self.track.rating, 0.8)
 
 	def test_counts_a_failed_write(self):
 		other = sqlite3.connect(self.mm4)

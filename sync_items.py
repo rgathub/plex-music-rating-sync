@@ -11,6 +11,12 @@ class AudioTag(object):
 		self.rating = 0
 		self.genre = ''
 		self.file_path = file_path
+		self.file_size = None  # in bytes
+		self.other_files = []  # further (path, size) versions of the same track
+
+	@property
+	def files(self):
+		return [(self.file_path, self.file_size)] + self.other_files
 
 	def __str__(self):
 		return ' - '.join([self.artist, self.album, self.title])

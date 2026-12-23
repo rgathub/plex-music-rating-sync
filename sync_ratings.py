@@ -6,6 +6,7 @@ import locale
 import logging
 import sys
 
+from file_index import FileIndex
 from sync_pair import TrackPair, SyncState, PlaylistPair
 from MediaPlayer import MediaMonkey, MediaPlayer, PlexPlayer
 
@@ -39,6 +40,7 @@ class PlexSync:
 		self.source_player.dry_run = self.destination_player.dry_run = self.options.dry
 		self.conflicts = []
 		self.updates = []
+		self._file_index = None
 
 	def get_player(self):
 		"""
@@ -136,17 +138,27 @@ class PlexSync:
 			self.logger.error('{} ratings could not be written, see the errors above'.format(failed_updates))
 			sys.exit(1)
 
+	@property
+	def file_index(self):
+		"""Index of the files in the destination player's library, read on first use"""
+		if self._file_index is None:
+			self.logger.info('Reading the files of all tracks from {}'.format(self.destination_player.name()))
+			tracks = self.destination_player.read_all_tracks()
+			self._file_index = FileIndex((track, self.destination_player.track_files(track)) for track in tracks)
+		return self._file_index
+
 	def sync_tracks(self):
 		tracks = self.source_player.search_tracks(key="rating", value=True)
 		self.logger.info('Attempting to match {} tracks'.format(len(tracks)))
-		sync_pairs = [TrackPair(self.source_player, self.destination_player, track) for track in tracks]
+		sync_pairs = [TrackPair(self.source_player, self.destination_player, track, self.file_index) for track in tracks]
 
 		self.logger.info('Matching source tracks with destination player')
 		matched = 0
 		for pair in sync_pairs:
 			if pair.match():
 				matched += 1
-		self.logger.info('Matched {}/{} tracks'.format(matched, len(sync_pairs)))
+		by_file = sum(pair.matched_by_file for pair in sync_pairs)
+		self.logger.info('Matched {}/{} tracks, {} of them by file'.format(matched, len(sync_pairs), by_file))
 
 		if self.options.dry:
 			self.logger.info('Running a DRY RUN. No changes will be propagated!')
@@ -207,7 +219,7 @@ class PlexSync:
 			raise NotImplementedError
 		playlists = self.source_player.read_playlists()
 		playlist_pairs = [
-			PlaylistPair(self.source_player, self.destination_player, pl)
+			PlaylistPair(self.source_player, self.destination_player, pl, self.file_index)
 			for pl in playlists if not pl.is_auto_playlist]
 
 		if self.options.dry:
