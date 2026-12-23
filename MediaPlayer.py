@@ -340,6 +340,18 @@ class MediaMonkey(MediaPlayer):
 		""")
 		return [self._row_to_audiotag(row) for row in self.cursor.fetchall()]
 
+	def read_unrated_tracks(self) -> List[AudioTag]:
+		"""
+		:return: all tracks without a rating (-1), but not those deliberately rated with zero stars (0)
+		"""
+		self.cursor.execute("""
+			SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath, FileLength
+			FROM Songs
+			WHERE Rating IS NULL OR Rating < 0
+			ORDER BY ID
+		""")
+		return [self._row_to_audiotag(row) for row in self.cursor.fetchall()]
+
 	def search_tracks(self, key: str, value: Union[bool, str]) -> List[AudioTag]:
 		"""
 		Search for tracks in MediaMonkey database

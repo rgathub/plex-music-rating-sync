@@ -98,6 +98,14 @@ class ReadDatabaseTest(MediaMonkeyTest):
 		self.assertEqual([t.ID for t in tracks], [1, 2])
 		self.assertEqual(player.track_files(tracks[1]), [(':\\a.mp3', 1234)])
 
+	def test_only_tracks_without_a_rating_are_unrated(self):
+		create_database(self.mm4, track_numbers=['1', '2', '3', '4'])
+		connection = REAL_CONNECT(self.mm4)
+		connection.executemany('UPDATE Songs SET Rating = ? WHERE ID = ?', [(-1, 1), (0, 2), (None, 3)])  # 0 is a rating of zero stars
+		connection.commit()
+		connection.close()
+		self.assertEqual([t.ID for t in self.connect(self.mm4).read_unrated_tracks()], [1, 3])
+
 
 class UpdateRatingTest(MediaMonkeyTest):
 	def setUp(self):

@@ -7,6 +7,8 @@ import locale
 import logging
 import sys
 
+from plexapi.exceptions import PlexApiException
+
 from file_index import FileIndex
 from sync_pair import TrackPair, SyncState, PlaylistPair
 from MediaPlayer import MediaMonkey, MediaPlayer, PlexPlayer
@@ -155,14 +157,29 @@ class PlexSync:
 		if self.options.reverse:
 			self.logger.warning('Ignoring unrated tracks: including them is only supported when syncing to Plex')
 			return []
-		tracks = [track for track in self.source_player.read_all_tracks() if track.rating <= 0]
+		tracks = self.source_player.read_unrated_tracks()
 		self.logger.info('Attempting to match {} unrated tracks'.format(len(tracks)))
 		pairs = [TrackPair(self.source_player, self.destination_player, track, self.file_index) for track in tracks]
 		matched = [pair for pair in pairs if pair.match()]
-		unrated = [pair for pair in matched if pair.rating_destination <= 0]
-		self.logger.info('Matched {}/{} unrated tracks, {} of them are unrated in {} as well'.format(
+		# Several copies can match the same track
+		unrated = {id(pair.destination): pair for pair in matched if pair.rating_destination <= 0}
+		self.logger.info('Matched {}/{} unrated tracks to {} tracks that are unrated in {} as well'.format(
 			len(matched), len(pairs), len(unrated), self.destination_player.name()))
-		return unrated
+		return list(unrated.values())
+
+	def rate_unrated_tracks(self, pairs):
+		"""Failures are only counted, so that they do not prevent the real ratings from being written afterwards"""
+		self.logger.info('Rating {} unrated tracks with {} stars'.format(len(pairs), self.options.include_unrated))
+		for position, pair in enumerate(pairs):
+			try:
+				self.destination_player.update_rating(pair.destination, self.options.include_unrated / 5)
+			except PlexApiException as e:
+				self.logger.error('Failed to rate {}: {}'.format(pair.source, e))
+				self.destination_player.failed_updates += 1
+			except OSError as e:  # includes all connection errors; do not wait for a timeout for every track
+				self.logger.error('Failed to rate {}, skipping the remaining unrated tracks: {}'.format(pair.source, e))
+				self.destination_player.failed_updates += len(pairs) - position
+				break
 
 	def sync_tracks(self):
 		tracks = self.source_player.search_tracks(key="rating", value=True)
@@ -183,9 +200,7 @@ class PlexSync:
 			self.logger.info('Running a DRY RUN. No changes will be propagated!')
 		if pairs_unrated:
 			# Plex shares one rating between copies of a recording, so real ratings have to be written after these
-			self.logger.info('Rating {} unrated tracks with {} stars'.format(len(pairs_unrated), self.options.include_unrated))
-			for pair in pairs_unrated:
-				self.destination_player.update_rating(pair.destination, self.options.include_unrated / 5)
+			self.rate_unrated_tracks(pairs_unrated)
 		pairs_need_update = [pair for pair in sync_pairs if pair.sync_state is SyncState.NEEDS_UPDATE]
 		self.logger.info('Synchronizing {} matching tracks without conflicts'.format(len(pairs_need_update)))
 		for pair in pairs_need_update:

@@ -6,6 +6,8 @@ import types
 import unittest
 from unittest import mock
 
+from plexapi.exceptions import BadRequest
+
 from sync_items import AudioTag, Playlist
 from sync_ratings import PlexSync, parse_args
 
@@ -88,8 +90,9 @@ class SyncTest(unittest.TestCase):
 				media=[types.SimpleNamespace(parts=[part])],
 				edit=lambda number=number, **values: self.edits.append((number, values['userRating.value']))))
 		agent.source_player.search_tracks = lambda key, value: [s for s in sources if s.rating > 0] if key == 'rating' else []
-		agent.source_player.read_all_tracks = lambda: sources
+		agent.source_player.read_unrated_tracks = lambda: [s for s in sources if s.rating <= 0]
 		agent.destination_player.read_all_tracks = lambda: destinations
+		self.sources, self.destinations = sources, destinations
 		agent.destination_player.search_tracks = lambda key, value: []
 		return agent
 
@@ -114,6 +117,29 @@ class SyncTest(unittest.TestCase):
 		self.create_with_tracks((0.6, None), (0, None), include_unrated=0.5).sync()
 		self.assertEqual(self.edits, [(1, 1), (0, 6)])
 
+	def test_rates_a_track_once_if_several_unrated_copies_match_it(self):
+		agent = self.create_with_tracks((0, None), (0, None), include_unrated=0.5)
+		self.sources[1].file_path = self.sources[0].file_path
+		agent.sync()
+		self.assertEqual(self.edits, [(0, 1)])
+
+	def sync_with_failure(self, error):
+		"""The first unrated track can not be written"""
+		agent = self.create_with_tracks((0, None), (0, None), (0.6, None), include_unrated=0.5)
+		self.destinations[0].edit = mock.Mock(side_effect=error)
+		with self.assertLogs('PlexSync', 'ERROR') as logs, self.assertRaises(SystemExit) as exit_:
+			agent.sync()
+		self.assertEqual(exit_.exception.code, 1)
+		return logs.output[-1]
+
+	def test_continues_when_an_unrated_track_is_refused(self):
+		self.assertIn('1 ratings', self.sync_with_failure(BadRequest('refused')))
+		self.assertEqual(self.edits, [(1, 1), (2, 6)])
+
+	def test_skips_unrated_tracks_but_not_real_ratings_when_the_connection_fails(self):
+		self.assertIn('2 ratings', self.sync_with_failure(ConnectionError('timeout')))
+		self.assertEqual(self.edits, [(2, 6)])
+
 	def test_dry_run_does_not_rate_unrated_tracks(self):
 		agent = self.create_with_tracks((0, None), include_unrated=0.5)
 		agent.options.dry = agent.destination_player.dry_run = True
@@ -123,12 +149,10 @@ class SyncTest(unittest.TestCase):
 	def test_warns_that_unrated_tracks_are_ignored_in_reverse(self):
 		agent = self.create(['tracks'], reverse=True, include_unrated=0.5)
 		agent.source_player.search_tracks = lambda key, value: []
-		agent.source_player.read_all_tracks = mock.Mock()
 		agent.destination_player.read_all_tracks = lambda: []
 		with self.assertLogs('PlexSync', 'WARNING') as logs:
 			agent.sync()
 		self.assertIn('unrated', logs.output[0])
-		agent.source_player.read_all_tracks.assert_not_called()
 
 
 class ParseArgsTest(unittest.TestCase):
@@ -154,6 +178,15 @@ class ParseArgsTest(unittest.TestCase):
 
 	def test_reads_the_rating_for_unrated_tracks_from_the_config_file(self):
 		self.assertEqual(self.parse(config='include_unrated = 1.5').include_unrated, 1.5)
+
+	def test_template_line_works_when_uncommented(self):
+		template = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.ini.template')
+		with open(template) as file:
+			line = next(line for line in file if line.startswith('#include_unrated'))
+		self.assertEqual(self.parse(config=line[1:]).include_unrated, 0.5)
+
+	def test_command_line_overrides_the_config_file(self):
+		self.assertEqual(self.parse('--include-unrated', '2', config='include_unrated = 1.5').include_unrated, 2)
 
 	def test_rejects_ratings_that_are_not_half_stars_up_to_5(self):
 		for value in ('0', '-1', '0.3', '5.5', 'nan', 'many'):

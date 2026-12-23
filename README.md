@@ -70,7 +70,7 @@ Using the `--dry` flag in combination with `--log DEBUG` is recommended to see w
 
 ### Unrated tracks
 Tracks without a rating are skipped by default. With `--include-unrated`, those that have no rating in Plex either get half a star there, or the number of stars you specify, for example `--include-unrated 2`.
-Existing ratings are never changed by this option, and MediaMonkey is not changed.
+Existing ratings are never changed by this option, and MediaMonkey is not changed. A track you rated with zero stars in MediaMonkey counts as rated and is skipped.
 
 **Note:** Plex can not tell these ratings from your own. A later sync with `--reverse` copies them to MediaMonkey, and if you rate the track in MediaMonkey afterwards, it is reported as a conflict.
 

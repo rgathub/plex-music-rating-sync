@@ -4,5 +4,5 @@
 #db_path = 		#Path to MediaMonkey database (MM.DB). Auto-detected if not specified.
 #reverse = 		#TRUE=local player to Plex, FALSE = local player to Plex
 #sync = 		#items to sync between local player and Plex one or more of [tracks, playlists]
-#include_unrated = 	#Also rate tracks in Plex that have no rating in either player, with this many stars, for example 0.5
+#include_unrated = 0.5 	#Also rate tracks in Plex that have no rating in either player, with this many stars
 #token = 		#Plex API token.  See https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/ for information on how to find your token'
