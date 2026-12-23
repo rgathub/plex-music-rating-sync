@@ -131,8 +131,28 @@ class TrackMatchingTest(unittest.TestCase):
 		for candidates in ((deluxe, standard), (standard, deluxe)):
 			self.assertIs(self.match(tag('Song', 'Artist', 'Album'), *candidates).destination, standard)
 
-	def test_rejects_low_score_despite_agreeing_artist(self):
-		self.assertRejected(tag('Love', 'Artist', 'One', track=1), PlexTrack('Love Story', 'Artist', 'Two', index=2))
+	def test_rejects_longer_title_by_the_same_artist_on_the_same_album(self):
+		self.assertRejected(tag('Love', 'Artist', 'Album', track=1), PlexTrack('Love Story', 'Artist', 'Album', index=5))
+
+	def test_rejects_another_version_of_the_song(self):
+		for version in ('Guncha (Unplugged)', 'Guncha [Remix]', 'Guncha - Live', 'Guncha (Part 2)', 'Guncha (Female)'):
+			with self.subTest(version=version):
+				self.assertRejected(tag('Guncha', 'Artist', 'Album'), PlexTrack(version, 'Artist', 'Album'))
+
+	def test_accepts_titles_that_differ_only_in_credits_or_punctuation(self):
+		for title in ('Mehbooba (From "Sholay")', 'Mehbooba [feat. Someone Else]', 'mehbooba!', 'Mehbooba (Original Motion Picture Soundtrack)'):
+			with self.subTest(title=title):
+				self.assertMatches(tag('Mehbooba', 'Artist', 'One', track=1), PlexTrack(title, 'Artist', 'Two', index=2))
+
+	def test_prefers_the_exact_title(self):
+		credited = PlexTrack('Mehbooba (From "Sholay")', 'Artist', 'Album')
+		exact = PlexTrack('Mehbooba', 'Artist', 'Album')
+		for candidates in ((credited, exact), (exact, credited)):
+			self.assertIs(self.match(tag('Mehbooba', 'Artist', 'Album'), *candidates).destination, exact)
+
+	def test_rejects_a_score_below_the_minimum(self):
+		# The artists agree, but are not identical, and nothing else supports the match
+		self.assertRejected(tag('Song', 'Suresh Wadekar', 'One', track=1), PlexTrack('Song', 'Suresh Wadkar', 'Two', index=2))
 
 	def test_untitled_track_is_skipped(self):
 		pair = TrackPair(MediaMonkey(), PlexPlayer(), tag('', 'Artist', 'Album'))

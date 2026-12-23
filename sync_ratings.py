@@ -122,11 +122,19 @@ class PlexSync:
 				self.sync_tracks()
 			elif sync_item.lower() == "playlists":
 				# TODO: finish implementing playlist sync for MediaMonkey -> Plex
-				if not self.options.reverse:
+				if self.options.reverse:
+					self.logger.warning('Skipping playlists: syncing playlists from {} to {} is not supported'.format(
+						self.source_player.name(), self.destination_player.name()))
+				else:
 					self.logger.info('Starting to sync playlists from {} to {}'.format(self.source_player.name(), self.destination_player.name()))
 					self.sync_playlists()
 			else:
 				raise ValueError('Invalid sync item selected: {}'.format(sync_item))
+
+		failed_updates = self.source_player.failed_updates + self.destination_player.failed_updates
+		if failed_updates > 0:
+			self.logger.error('{} ratings could not be written, see the errors above'.format(failed_updates))
+			sys.exit(1)
 
 	def sync_tracks(self):
 		tracks = self.source_player.search_tracks(key="rating", value=True)

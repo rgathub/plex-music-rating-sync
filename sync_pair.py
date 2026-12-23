@@ -31,6 +31,15 @@ def normalize_album(name):
 	return normalize_name(re.sub(r'\([^)]*\)|\[[^]]*\]', ' ', name).strip() or name)
 
 
+def normalize_title(title):
+	"""
+	Normalizes a track title without credits such as '(From "Film")' or '[feat. Artist]'.
+	Other additions, like '(Remix)' or '(Live)', stay because they denote a different recording.
+	"""
+	credit = r'(?:from|feat|ft|featuring|original motion picture|original soundtrack)\b'
+	return normalize_name(re.sub(r'\(\s*' + credit + r'[^)]*\)|\[\s*' + credit + r'[^\]]*\]', ' ', title, flags=re.IGNORECASE).strip() or title)
+
+
 class SyncState(Enum):
 	UNKNOWN = auto()
 	UP_TO_DATE = auto()
@@ -153,14 +162,20 @@ class TrackPair(SyncPair):
 		# Volumes of a series differ in nothing but their number
 		return re.findall(r'\d+', a) == re.findall(r'\d+', b) and fuzz.ratio(a, b) >= self.name_agreement_threshold
 
+	def titles_agree(self, candidate):
+		return normalize_title(self.source.title) == normalize_title(candidate.title)
+
 	def is_same_recording(self, candidate):
 		"""
+		The title has to agree, because Plex also finds tracks whose title merely contains the searched one.
 		Many songs share a title, so the artist or the album has to agree as well. A missing name agrees with nothing.
 		Different artists on albums of the same name, like 'Greatest Hits', also need the same track number,
 		unless one artist name contains the other, like 'Honey Singh' and 'Yo Yo Honey Singh'.
 		Only if neither side has any artist or album, an identical title is enough.
 		:rtype: bool
 		"""
+		if not self.titles_agree(candidate):
+			return False
 		if self.artists_similarity(candidate) >= self.name_agreement_threshold:
 			return True
 		source_artists = self.known_artists(self.source.artist, self.source.track_artist)
@@ -177,7 +192,7 @@ class TrackPair(SyncPair):
 				for a in split_artists(source_artist) for b in split_artists(candidate_artist))
 		album = self.candidate_album(candidate)
 		no_albums = self.source.album in ('', None, self.source_player.album_empty_alias) and album in ('', self.destination_player.album_empty_alias)
-		return no_albums and not source_artists and not candidate_artists and self.source.title.lower() == candidate.title.lower()
+		return no_albums and not source_artists and not candidate_artists
 
 	def match(self, candidates=None, match_threshold=50):
 		# TODO: threshold should be configurable
@@ -199,11 +214,12 @@ class TrackPair(SyncPair):
 		same_recordings = [candidate for candidate in candidates if self.is_same_recording(candidate)]
 		if len(same_recordings) == 0:
 			self.sync_state = SyncState.ERROR
-			self.logger.warning('No match found for {}: neither artist nor album agree with any of the {} tracks with this title'.format(
+			self.logger.warning('No match found for {}: none of the {} tracks found by title has the same title and an agreeing artist or album'.format(
 				self.source, len(candidates)))
 			return 0
-		# On equal scores the last candidate wins, so put the most literal album name (the same edition) last
-		candidates = sorted(same_recordings, key=lambda candidate: fuzz.ratio(self.source.album, self.candidate_album(candidate)))
+		# On equal scores the last candidate wins, so put the most literal title and album name (the same edition) last
+		candidates = sorted(same_recordings, key=lambda candidate: (
+			fuzz.ratio(self.source.title, candidate.title), fuzz.ratio(self.source.album, self.candidate_album(candidate))))
 		scores = np.array([self.similarity(candidate) for candidate in candidates])
 		ranks = scores.argsort(kind='stable')
 		score = scores[ranks[-1]]
@@ -302,13 +318,13 @@ class TrackPair(SyncPair):
 		"""
 		if self.destination_player.name() == "PlexPlayer":
 			scores = np.array([
-				fuzz.ratio(self.source.title, candidate.title),
+				100. if self.titles_agree(candidate) else fuzz.ratio(self.source.title, candidate.title),
 				self.artists_similarity(candidate),
 				100. if self.source.track == candidate.index else 0.,
 				self.albums_similarity(destination=candidate)])
 		else:
 			scores = np.array([
-				fuzz.ratio(self.source.title, candidate.title),
+				100. if self.titles_agree(candidate) else fuzz.ratio(self.source.title, candidate.title),
 				self.artists_similarity(candidate),
 				100. if self.source.track == candidate.track else 0.,
 				self.albums_similarity(destination=candidate)])

@@ -15,6 +15,8 @@ CREATE TABLE Playlists (IDPlaylist INTEGER PRIMARY KEY AUTOINCREMENT, PlaylistNa
 CREATE TABLE PlaylistSongs (IDPlaylistSong INTEGER PRIMARY KEY AUTOINCREMENT, IDPlaylist INTEGER, IDSong INTEGER, SongOrder INTEGER);
 """
 
+REAL_CONNECT = sqlite3.connect
+
 
 def create_database(path, track_numbers=('1',)):
 	os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -44,7 +46,7 @@ class MediaMonkeyTest(unittest.TestCase):
 		player = MediaMonkey()
 		with mock.patch.dict(os.environ, {'APPDATA': self.appdata}):
 			player.connect(db_path)
-		self.addCleanup(player.conn.close)
+		self.addCleanup(lambda: player.conn.close())  # writing replaces the connection
 		return player
 
 
@@ -84,6 +86,32 @@ class ReadDatabaseTest(MediaMonkeyTest):
 		create_database(self.mm4, track_numbers=['1', '07', '3/12', '', None, '?', '(Site.Com)'])
 		tracks = self.connect(self.mm4).search_tracks('rating', True)
 		self.assertEqual([t.track for t in tracks], [1, 7, 3, 0, 0, 0, 0])
+
+
+class UpdateRatingTest(MediaMonkeyTest):
+	def setUp(self):
+		super().setUp()
+		create_database(self.mm4)
+		self.player = self.connect(self.mm4)
+		self.track = self.player.search_tracks('rating', True)[0]
+
+	def test_writes_the_rating(self):
+		self.player.update_rating(self.track, 0.8)
+		self.assertEqual(self.player.read_track_metadata(self.track).rating, 0.8)
+		self.assertEqual(self.player.failed_updates, 0)
+
+	def test_counts_a_failed_write(self):
+		other = sqlite3.connect(self.mm4)
+		self.addCleanup(other.close)
+		other.execute('BEGIN EXCLUSIVE')
+		with mock.patch('MediaPlayer.sqlite3.connect', lambda path: REAL_CONNECT(path, timeout=0)):
+			self.player.update_rating(self.track, 0.8)
+		self.assertEqual(self.player.failed_updates, 1)
+
+	def test_counts_a_track_that_no_longer_exists(self):
+		self.track.ID = 999
+		self.player.update_rating(self.track, 0.8)
+		self.assertEqual(self.player.failed_updates, 1)
 
 
 if __name__ == '__main__':

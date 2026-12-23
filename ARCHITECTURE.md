@@ -155,8 +155,9 @@ Manages synchronization of individual tracks:
    - Album name similarity (with special handling for empty albums)
    - Title similarity
    - Weighted combination score
-4. Only considers candidates whose artist (including the track artist on compilations) or album agrees (if both artists are known but differ, the track number has to match as well, unless one name contains the other), or whose title is identical when neither side has an artist or album
-5. Selects best match with a score of at least 50 out of 100
+4. Only considers candidates with the same title, apart from credits such as `(From "Film")` or `(feat. Artist)`; remixes, live and other versions do not match the original
+5. Of those, only considers candidates whose artist (including the track artist on compilations) or album agrees (if both artists are known but differ, the track number has to match as well, unless one name contains the other), or whose title is identical when neither side has an artist or album
+6. Selects best match with a score of at least 50 out of 100
 
 **Conflict Resolution:**
 - Automatic mode: Uses newer rating (if timestamps available)
@@ -281,7 +282,7 @@ Represents a playlist:
 ## Dependencies
 
 ### Core Libraries:
-- **PlexAPI** (≥4.5.2) - Plex Media Server communication
+- **PlexAPI** (≥4.6.0) - Plex Media Server communication
 - **fuzzywuzzy** - Fuzzy string matching for track matching
 - **python-Levenshtein** (optional) - Performance boost for fuzzy matching
 - **numpy** - Numerical operations for similarity calculations

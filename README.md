@@ -18,7 +18,7 @@ This project aims to provide a simple sync tool that synchronizes the track rati
 * [MediaMonkey](http://www.mediamonkey.com/) v4.x. Support for v5.x is experimental and untested.
 * _Plex Media Server_ (PMS)
 * Python 3.6 or higher with packages:
-    * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.5.2 or newer
+    * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.6.0 or newer
     * [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy): for fuzzy string matching
     * [python-Levenshtein](https://github.com/miohtama/python-Levenshtein) (optional): to improve performance of `fuzzywuzzy`
     * [numpy](https://pypi.org/project/numpy/)
