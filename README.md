@@ -18,11 +18,8 @@ This project aims to provide a simple sync tool that synchronizes the track rati
 * Windows
 * [MediaMonkey](http://www.mediamonkey.com/) v4.x. Support for v5.x is experimental and untested.
 * _Plex Media Server_ (PMS)
-* Python 3.6 or higher with packages:
-    * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.6.0 or newer
-    * [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy): for fuzzy string matching
-    * [python-Levenshtein](https://github.com/miohtama/python-Levenshtein) (optional): to improve performance of `fuzzywuzzy`
-    * [numpy](https://pypi.org/project/numpy/)
+* Python 3.10 or higher with packages:
+    * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.18.3 or newer
     * [ConfigArgParse](https://pypi.org/project/ConfigArgParse/)
 
 ## Installation
@@ -31,12 +28,12 @@ This project aims to provide a simple sync tool that synchronizes the track rati
    `git clone git@github.com:patzm/plex-music-rating-sync.git`
 2. `cd plex-music-rating-sync`
 3. Install all requirements
-   `pip3.6 install -r requirements.txt`
+   `pip install -r requirements.txt`
 
 ## How to run
 The main file is `sync_ratings.py`.
 
-**Note:** The tool reads MediaMonkey's SQLite database directly instead of using the COM interface, so `pypiwin32` is no longer needed. Close MediaMonkey while syncing ratings back to it (`--reverse`), or the database may be locked.
+**Note:** The tool reads MediaMonkey's SQLite database directly. Close MediaMonkey while syncing ratings back to it (`--reverse`), or the database may be locked.
 
 Usage description:
 *Note: default values of command line arguments can be provided by editing config.ini*
@@ -73,7 +70,7 @@ Using the `--dry` flag in combination with `--log DEBUG` is recommended to see w
 * the [PlexAPI](https://pypi.org/project/PlexAPI/) seems to be only working for the administrator of the PMS.
 * playlist synchronization from Plex to local player not implemented
 
-See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for details on the switch from COM to direct database access.
+See [QUICK_START.md](QUICK_START.md) for a step-by-step guide and solutions to common problems.
 
 ## Potential next features
 With the current state I have completed all functionality I desired to have.
@@ -92,6 +89,5 @@ These are a few ideas I have for features that would make sense:
 ## References
 [PlexAPI](https://pypi.org/project/PlexAPI/) simplifies talking to a _PMS_. 
 
-This project uses the MediaMonkey scripting interface using Microsoft COM model.
-An introduction can be found [here](http://www.mediamonkey.com/wiki/index.php/Introduction_to_scripting).
-The relevant model documentation is available [here](http://www.mediamonkey.com/wiki/index.php/SDBApplication).
+This project reads and writes MediaMonkey's SQLite database directly.
+The parts it uses are described in [docs/mediamonkey_schema.md](docs/mediamonkey_schema.md).

@@ -4,13 +4,13 @@
 
 Make sure you have:
 1. MediaMonkey v4.x installed (v5.x support is experimental and untested)
-2. Python 3.6+ installed
+2. Python 3.10+ installed
 3. A Plex Media Server with music library
 4. Your Plex authentication token
 
 ## Installation
 
-1. **Update dependencies** (pypiwin32 is now removed):
+1. **Install the dependencies:**
 ```bash
 pip install -r requirements.txt
 ```
@@ -220,7 +220,7 @@ SELECT COUNT(*) FROM Songs WHERE Rating > 0;  # Count rated tracks
 ## Getting Help
 
 If you encounter issues:
-1. Check [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) for detailed troubleshooting
+1. Check [Common Issues and Solutions](#common-issues-and-solutions) above
 2. Review logs in `sync_ratings.log`
 3. Open an issue on GitHub with:
    - MediaMonkey version

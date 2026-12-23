@@ -38,8 +38,6 @@ class PlexSync:
 			self.source_player = self.get_player()
 			self.destination_player = PlexPlayer()
 		self.source_player.dry_run = self.destination_player.dry_run = self.options.dry
-		self.conflicts = []
-		self.updates = []
 		self._file_index = None
 
 	def get_player(self):
