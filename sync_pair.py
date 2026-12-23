@@ -52,6 +52,9 @@ class SyncPair(abc.ABC):
 
 
 class TrackPair(SyncPair):
+	# Artist and album names at least this similar (0-100) count as the same.
+	# Lower values accept artists who only share a surname.
+	name_agreement_threshold = 90
 	rating_source = 0.0
 	rating_destination = 0.0
 
@@ -79,7 +82,7 @@ class TrackPair(SyncPair):
 			return 100
 		else:
 			if self.destination_player.name() == "PlexPlayer":
-				return fuzz.ratio(self.source.album, destination.album().title)
+				return fuzz.ratio(self.source.album, destination.parentTitle)
 			else:
 				return fuzz.ratio(self.source.album, destination.album)
 
@@ -87,11 +90,51 @@ class TrackPair(SyncPair):
 		if destination is None:
 			destination = self.destination
 		if self.destination_player.name() == "PlexPlayer":
-			return self.source_player.album_empty(self.source.album) and self.destination_player.album_empty(destination.album().title)
+			return self.source_player.album_empty(self.source.album) and self.destination_player.album_empty(destination.parentTitle)
 		else:
 			return self.source_player.album_empty(self.source.album) and self.destination_player.album_empty(destination.album)
 
-	def match(self, candidates=None, match_threshold=30):
+	def artists_similarity(self, candidate):
+		"""
+		Determines how similar the artists are, ignoring case, word order and additional artists.
+		On compilations the album artist is only a placeholder, so the track artists are compared as well.
+		:returns a similarity rating [0, 100]
+		:rtype: int
+		"""
+		return max((
+			fuzz.token_set_ratio(a, b)
+			for a in self.known_artists(self.source.artist, self.source.track_artist)
+			for b in self.candidate_artists(candidate)), default=0)
+
+	@staticmethod
+	def known_artists(*artists):
+		return [artist for artist in artists if artist and artist.strip().lower() not in ('', 'various artists')]
+
+	def candidate_artists(self, candidate):
+		if self.destination_player.name() == "PlexPlayer":
+			# Read via vars(), because plexapi reloads the track from the server when an attribute is None
+			return self.known_artists(candidate.grandparentTitle, vars(candidate).get('originalTitle'))
+		return self.known_artists(candidate.artist, candidate.track_artist)
+
+	def is_same_recording(self, candidate):
+		"""
+		Many songs share a title, so the artist or the album has to agree as well. A missing name agrees with nothing.
+		Only if neither side has any artist or album, an identical title is enough.
+		:rtype: bool
+		"""
+		if self.artists_similarity(candidate) >= self.name_agreement_threshold:
+			return True
+		album = candidate.parentTitle if self.destination_player.name() == "PlexPlayer" else candidate.album
+		has_source_album = bool(self.source.album) and not self.source_player.album_empty(self.source.album)
+		has_candidate_album = bool(album) and not self.destination_player.album_empty(album)
+		if not has_source_album and not has_candidate_album:
+			artists = self.known_artists(self.source.artist, self.source.track_artist) + self.candidate_artists(candidate)
+			return not artists and self.source.title.lower() == candidate.title.lower()
+		if not has_source_album or not has_candidate_album:
+			return False
+		return fuzz.token_set_ratio(self.source.album, album) >= self.name_agreement_threshold
+
+	def match(self, candidates=None, match_threshold=50):
 		# TODO: threshold should be configurable
 		if self.source is None:
 			raise RuntimeError('Source track not set')
@@ -107,6 +150,13 @@ class TrackPair(SyncPair):
 			self.sync_state = SyncState.ERROR
 			self.logger.warning('No match found for {}'.format(self.source))
 			return 0
+		same_recordings = [candidate for candidate in candidates if self.is_same_recording(candidate)]
+		if len(same_recordings) == 0:
+			self.sync_state = SyncState.ERROR
+			self.logger.warning('No match found for {}: neither artist nor album agree with any of the {} tracks with this title'.format(
+				self.source, len(candidates)))
+			return 0
+		candidates = same_recordings
 		scores = np.array([self.similarity(candidate) for candidate in candidates])
 		ranks = scores.argsort()
 		score = scores[ranks[-1]]
@@ -115,7 +165,7 @@ class TrackPair(SyncPair):
 			self.logger.debug('Score of best candidate {} is too low: {} < {}'.format(
 				self.destination_player.format(candidates[ranks[-1]]), score, match_threshold
 			))
-			return score
+			return 0
 
 		self.destination = candidates[ranks[-1]]
 		self.logger.debug('Found match with score {} for {}: {}'.format(
@@ -206,13 +256,13 @@ class TrackPair(SyncPair):
 		if self.destination_player.name() == "PlexPlayer":
 			scores = np.array([
 				fuzz.ratio(self.source.title, candidate.title),
-				fuzz.ratio(self.source.artist, candidate.artist().title),
+				self.artists_similarity(candidate),
 				100. if self.source.track == candidate.index else 0.,
 				self.albums_similarity(destination=candidate)])
 		else:
 			scores = np.array([
 				fuzz.ratio(self.source.title, candidate.title),
-				fuzz.ratio(self.source.artist, candidate.artist),
+				self.artists_similarity(candidate),
 				100. if self.source.track == candidate.track else 0.,
 				self.albums_similarity(destination=candidate)])
 		return np.average(scores)

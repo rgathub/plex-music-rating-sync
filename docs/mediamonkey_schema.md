@@ -7,8 +7,8 @@
 - Typical path: `C:\Users\<Username>\AppData\Roaming\MediaMonkey\MM.DB`
 
 **MediaMonkey 5.x:**
-- Windows: `%LOCALAPPDATA%\MediaMonkey\DB\MM.DB`
-- Typical path: `C:\Users\<Username>\AppData\Local\MediaMonkey\DB\MM.DB`
+- Windows: `%APPDATA%\MediaMonkey5\MM5.DB`
+- Typical path: `C:\Users\<Username>\AppData\Roaming\MediaMonkey5\MM5.DB`
 
 ## Key Tables
 
@@ -22,7 +22,7 @@ CREATE TABLE Songs (
     Artist TEXT,          -- Can be NULL or empty
     Album TEXT,           -- Can be NULL or empty
     AlbumArtist TEXT,
-    TrackNumber INTEGER,
+    TrackNumber TEXT,     -- For example '7', '07' or '7/12'
     Rating INTEGER,       -- Range: 0-100 (MediaMonkey internal scale)
     SongPath TEXT,        -- Full file path
     FileLength INTEGER,
@@ -44,7 +44,7 @@ Contains playlist metadata.
 CREATE TABLE Playlists (
     IDPlaylist INTEGER PRIMARY KEY,
     PlaylistName TEXT,
-    ParentPlaylist INTEGER,  -- Foreign key to parent playlist, -1 for root
+    ParentPlaylist INTEGER,  -- Foreign key to parent playlist, 0 for root
     isAutoPlaylist INTEGER,  -- 0 = manual, 1 = auto-generated
     QueryData TEXT,          -- SQL query for auto-playlists
     PlaylistType INTEGER
@@ -84,7 +84,7 @@ WHERE ID = ?;
 ```sql
 SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
 FROM Songs
-WHERE SongTitle = ?;
+WHERE SongTitle = ? COLLATE NOCASE;
 ```
 
 ### Get all playlists (excluding auto-playlists):
@@ -92,7 +92,7 @@ WHERE SongTitle = ?;
 SELECT IDPlaylist, PlaylistName, ParentPlaylist, isAutoPlaylist
 FROM Playlists
 WHERE isAutoPlaylist = 0
-ORDER BY PlaylistName;
+ORDER BY PlaylistName COLLATE NOCASE;
 ```
 
 ### Get tracks in a playlist:
@@ -109,7 +109,7 @@ ORDER BY ps.SongOrder;
 SELECT IDPlaylist, PlaylistName, ParentPlaylist, isAutoPlaylist
 FROM Playlists
 WHERE ParentPlaylist = ?
-ORDER BY PlaylistName;
+ORDER BY PlaylistName COLLATE NOCASE;
 ```
 
 ### Update track rating:
@@ -126,4 +126,5 @@ WHERE ID = ?;
 3. **Case Sensitivity:** SQLite is case-insensitive by default for ASCII characters
 4. **Transactions:** Always use transactions when updating to prevent corruption
 5. **File Locking:** MediaMonkey may lock the database when running; consider read-only access or ensure MM is closed
-6. **Schema Variations:** Schema may vary slightly between MediaMonkey versions
+6. **Collation:** Text columns use MediaMonkey's own `IUNICODE` collation. Outside MediaMonkey, sorting or comparing them fails unless the query names another one, such as `COLLATE NOCASE`
+7. **Schema Variations:** Schema may vary slightly between MediaMonkey versions
