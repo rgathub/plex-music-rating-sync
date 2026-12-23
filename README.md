@@ -38,7 +38,7 @@ The main file is `sync_ratings.py`.
 Usage description:
 *Note: default values of command line arguments can be provided by editing config.ini*
 ```
-usage: sync_ratings.py [-h] [--dry] [--reverse] [--log LOG] [--passwd PASSWD] [--token TOKEN]
+usage: sync_ratings.py [-h] [--dry] [--reverse] [--include-unrated [STARS]] [--log LOG] [--passwd PASSWD] [--token TOKEN]
                        [--sync ITEM] [--player PLAYER] [--db-path DB_PATH] --server SERVER --username USERNAME
 
 Synchronizes ID3 music ratings with a Plex media-server
@@ -52,6 +52,8 @@ optional arguments:
   --dry                Does not apply any changes
   --reverse            Reverses ratings synchronization from Plex to local player 
   --sync               Selects which items to sync: one or more of: tracks, playlists [default is tracks]
+  --include-unrated [STARS]
+                       Also rates tracks in Plex that have no rating in either player, with this many stars [default is 0.5]
   --log LOG            Sets the logging level
   --passwd PASSWD      The password for the plex user. NOT RECOMMENDED TO USE!
   --token TOKEN        Plex API token.  See https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/ for information on how to find your token
@@ -65,6 +67,12 @@ The tool will automatically detect your MediaMonkey database location. If needed
 `./sync_ratings.py --server <server_name> --username <my@email.com|user_name> --db-path "C:\Users\YourName\AppData\Roaming\MediaMonkey\MM.DB"`
 
 Using the `--dry` flag in combination with `--log DEBUG` is recommended to see what changes will be made.
+
+### Unrated tracks
+Tracks without a rating are skipped by default. With `--include-unrated`, those that have no rating in Plex either get half a star there, or the number of stars you specify, for example `--include-unrated 2`.
+Existing ratings are never changed by this option, and MediaMonkey is not changed.
+
+**Note:** Plex can not tell these ratings from your own. A later sync with `--reverse` copies them to MediaMonkey, and if you rate the track in MediaMonkey afterwards, it is reported as a conflict.
 
 ## Current issues
 * the [PlexAPI](https://pypi.org/project/PlexAPI/) seems to be only working for the administrator of the PMS.

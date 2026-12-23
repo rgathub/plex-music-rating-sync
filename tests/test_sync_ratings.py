@@ -1,16 +1,20 @@
+import contextlib
+import io
+import os
+import tempfile
 import types
 import unittest
 from unittest import mock
 
 from sync_items import AudioTag, Playlist
-from sync_ratings import PlexSync
+from sync_ratings import PlexSync, parse_args
 
 
 class SyncTest(unittest.TestCase):
-	def create(self, sync, reverse=False):
+	def create(self, sync, reverse=False, include_unrated=None):
 		options = types.SimpleNamespace(
 			reverse=reverse, player='MediaMonkey', dry=False, sync=sync, log='critical',
-			server='server', username='user', passwd=None, token='token', db_path=None)
+			server='server', username='user', passwd=None, token='token', db_path=None, include_unrated=include_unrated)
 		with mock.patch.object(PlexSync, 'setup_logging'):
 			agent = PlexSync(options)
 		agent.source_player.connect = agent.destination_player.connect = mock.Mock()
@@ -65,6 +69,98 @@ class SyncTest(unittest.TestCase):
 		agent.sync()
 		agent.destination_player.create_playlist.assert_called_once_with('List', [self.plex_track])
 		agent.destination_player.read_all_tracks.assert_called_once_with()
+
+
+	def create_with_tracks(self, *ratings, **options):
+		"""
+		Both players have the files 0.mp3, 1.mp3, ... for each (MediaMonkey rating, Plex rating).
+		self.edits lists the (track number, rating) written to Plex, in order.
+		"""
+		agent = self.create(['tracks'], **options)
+		self.edits, sources, destinations = [], [], []
+		for number, (source_rating, plex_rating) in enumerate(ratings):
+			source = AudioTag(title='Song', file_path='C:\\m\\{}.mp3'.format(number))
+			source.file_size, source.rating, source.track = 10, source_rating, 0
+			sources.append(source)
+			part = types.SimpleNamespace(file='/m/{}.mp3'.format(number), size=10)
+			destinations.append(types.SimpleNamespace(
+				title='Song', grandparentTitle='Artist', parentTitle='Album', userRating=plex_rating,
+				media=[types.SimpleNamespace(parts=[part])],
+				edit=lambda number=number, **values: self.edits.append((number, values['userRating.value']))))
+		agent.source_player.search_tracks = lambda key, value: [s for s in sources if s.rating > 0] if key == 'rating' else []
+		agent.source_player.read_all_tracks = lambda: sources
+		agent.destination_player.read_all_tracks = lambda: destinations
+		agent.destination_player.search_tracks = lambda key, value: []
+		return agent
+
+	def test_ignores_unrated_tracks_by_default(self):
+		self.create_with_tracks((0, None), (0.6, None)).sync()
+		self.assertEqual(self.edits, [(1, 6)])
+
+	def test_rates_tracks_that_are_unrated_on_both_sides(self):
+		self.create_with_tracks((0, None), (0, 0.0), include_unrated=0.5).sync()
+		self.assertEqual(self.edits, [(0, 1), (1, 1)])
+
+	def test_uses_the_chosen_rating_for_unrated_tracks(self):
+		self.create_with_tracks((0, None), include_unrated=2.5).sync()
+		self.assertEqual(self.edits, [(0, 5)])
+
+	def test_keeps_a_plex_rating_when_the_local_track_is_unrated(self):
+		self.create_with_tracks((0, 8.0), include_unrated=0.5).sync()
+		self.assertEqual(self.edits, [])
+
+	def test_writes_real_ratings_last(self):
+		# Plex shares one rating between copies of a recording, so the last one written counts
+		self.create_with_tracks((0.6, None), (0, None), include_unrated=0.5).sync()
+		self.assertEqual(self.edits, [(1, 1), (0, 6)])
+
+	def test_dry_run_does_not_rate_unrated_tracks(self):
+		agent = self.create_with_tracks((0, None), include_unrated=0.5)
+		agent.options.dry = agent.destination_player.dry_run = True
+		agent.sync()
+		self.assertEqual(self.edits, [])
+
+	def test_warns_that_unrated_tracks_are_ignored_in_reverse(self):
+		agent = self.create(['tracks'], reverse=True, include_unrated=0.5)
+		agent.source_player.search_tracks = lambda key, value: []
+		agent.source_player.read_all_tracks = mock.Mock()
+		agent.destination_player.read_all_tracks = lambda: []
+		with self.assertLogs('PlexSync', 'WARNING') as logs:
+			agent.sync()
+		self.assertIn('unrated', logs.output[0])
+		agent.source_player.read_all_tracks.assert_not_called()
+
+
+class ParseArgsTest(unittest.TestCase):
+	def parse(self, *arguments, config=''):
+		"""Parses in an empty folder, so that the config.ini of the user is not read"""
+		previous = os.getcwd()
+		with tempfile.TemporaryDirectory() as folder:
+			os.chdir(folder)
+			try:
+				with open('config.ini', 'w') as file:
+					file.write(config)
+				with mock.patch('sys.argv', ['sync_ratings.py', '--server', 's', '--username', 'u', *arguments]):
+					return parse_args()
+			finally:
+				os.chdir(previous)
+
+	def test_unrated_tracks_are_not_included_by_default(self):
+		self.assertIsNone(self.parse().include_unrated)
+
+	def test_unrated_tracks_get_half_a_star_unless_specified(self):
+		self.assertEqual(self.parse('--include-unrated').include_unrated, 0.5)
+		self.assertEqual(self.parse('--include-unrated', '2').include_unrated, 2)
+
+	def test_reads_the_rating_for_unrated_tracks_from_the_config_file(self):
+		self.assertEqual(self.parse(config='include_unrated = 1.5').include_unrated, 1.5)
+
+	def test_rejects_ratings_that_are_not_half_stars_up_to_5(self):
+		for value in ('0', '-1', '0.3', '5.5', 'nan', 'many'):
+			with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()) as errors:
+				with self.assertRaises(SystemExit):
+					self.parse('--include-unrated=' + value)
+				self.assertIn('0.5 to 5', errors.getvalue())
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from typing import Optional
 
+import argparse
 import configargparse
 import locale
 import logging
@@ -145,6 +146,24 @@ class PlexSync:
 			self._file_index = FileIndex((track, self.destination_player.track_files(track)) for track in tracks)
 		return self._file_index
 
+	def match_unrated_tracks(self):
+		"""
+		:return: pairs of tracks that have no rating in either player, if they should be included
+		"""
+		if self.options.include_unrated is None:
+			return []
+		if self.options.reverse:
+			self.logger.warning('Ignoring unrated tracks: including them is only supported when syncing to Plex')
+			return []
+		tracks = [track for track in self.source_player.read_all_tracks() if track.rating <= 0]
+		self.logger.info('Attempting to match {} unrated tracks'.format(len(tracks)))
+		pairs = [TrackPair(self.source_player, self.destination_player, track, self.file_index) for track in tracks]
+		matched = [pair for pair in pairs if pair.match()]
+		unrated = [pair for pair in matched if pair.rating_destination <= 0]
+		self.logger.info('Matched {}/{} unrated tracks, {} of them are unrated in {} as well'.format(
+			len(matched), len(pairs), len(unrated), self.destination_player.name()))
+		return unrated
+
 	def sync_tracks(self):
 		tracks = self.source_player.search_tracks(key="rating", value=True)
 		self.logger.info('Attempting to match {} tracks'.format(len(tracks)))
@@ -158,8 +177,15 @@ class PlexSync:
 		by_file = sum(pair.matched_by_file for pair in sync_pairs)
 		self.logger.info('Matched {}/{} tracks, {} of them by file'.format(matched, len(sync_pairs), by_file))
 
+		pairs_unrated = self.match_unrated_tracks()
+
 		if self.options.dry:
 			self.logger.info('Running a DRY RUN. No changes will be propagated!')
+		if pairs_unrated:
+			# Plex shares one rating between copies of a recording, so real ratings have to be written after these
+			self.logger.info('Rating {} unrated tracks with {} stars'.format(len(pairs_unrated), self.options.include_unrated))
+			for pair in pairs_unrated:
+				self.destination_player.update_rating(pair.destination, self.options.include_unrated / 5)
 		pairs_need_update = [pair for pair in sync_pairs if pair.sync_state is SyncState.NEEDS_UPDATE]
 		self.logger.info('Synchronizing {} matching tracks without conflicts'.format(len(pairs_need_update)))
 		for pair in pairs_need_update:
@@ -232,11 +258,23 @@ class PlexSync:
 			pair.sync()
 
 
+def star_rating(value):
+	"""Converts a command line argument to a number of stars"""
+	try:
+		stars = float(value)
+	except ValueError:
+		stars = 0
+	if not 0.5 <= stars <= 5 or stars * 2 % 1 != 0:
+		raise argparse.ArgumentTypeError('{} is not a rating from 0.5 to 5 stars in steps of 0.5'.format(value))
+	return stars
+
+
 def parse_args():
 	parser = configargparse.ArgumentParser(default_config_files=['./config.ini'], description='Synchronizes ID3 music ratings with a Plex media-server')
 	parser.add_argument('--dry', action='store_true', help='Does not apply any changes')
 	parser.add_argument('--reverse', action='store_true', help='Syncs ratings from Plex to local player')
 	parser.add_argument('--sync', nargs='*', default=['tracks'], help='Selects which items to sync: one or more of [tracks, playlists]')
+	parser.add_argument('--include-unrated', '--include_unrated', nargs='?', const=0.5, type=star_rating, metavar='STARS', dest='include_unrated', help='Also rates tracks in Plex that have no rating in either player, with this many stars (0.5 if not specified)')
 	parser.add_argument('--log', default='info', help='Sets the logging level')
 	parser.add_argument('--passwd', type=str, help='The password for the plex user. NOT RECOMMENDED TO USE!')
 	parser.add_argument('--player', default='MediaMonkey', type=str, help='Media player to synchronize with Plex')
