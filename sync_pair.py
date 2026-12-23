@@ -10,12 +10,13 @@ from MediaPlayer import MediaPlayer
 from sync_items import Playlist, AudioTag
 
 
-def normalize_name(name):
+def normalize_name(name, drop_article=True):
 	"""Reduces a name to what matters for comparing it: no case, accents, punctuation or leading article"""
-	# Only Latin-style accents are dropped; combining marks of other scripts carry meaning
-	decomposed = re.sub('[\u0300-\u036f]', '', unicodedata.normalize('NFKD', name.casefold()))
-	words = ''.join(' ' if unicodedata.category(c)[0] in 'PS' else c for c in decomposed).split()
-	if len(words) > 1 and words[0] == 'the':
+	text = re.sub("['`\u2018\u2019\u02bc]", '', unicodedata.normalize('NFKC', name).casefold()).replace('&', ' and ')
+	# Only drop accents of Latin letters; in other scripts the marks make a different letter
+	text = unicodedata.normalize('NFC', re.sub('([a-z])[\u0300-\u036f]+', r'\1', unicodedata.normalize('NFKD', text)))
+	words = ''.join(' ' if unicodedata.category(c)[0] in 'PS' else c for c in text).split()
+	if drop_article and len(words) > 1 and words[0] == 'the':
 		words = words[1:]
 	return ' '.join(words) or name.strip()
 
@@ -31,13 +32,26 @@ def normalize_album(name):
 	return normalize_name(re.sub(r'\([^)]*\)|\[[^]]*\]', ' ', name).strip() or name)
 
 
+# A credit names the film or guest artists, for example '(From "Film")', '[feat. Artist]' or a trailing 'feat. Artist'
+BRACKETED_CREDIT = re.compile(
+	r'[(\[]\s*(?:from|feat|ft|featuring|original motion picture|original soundtrack)\b'
+	r'(?:[^()\[\]]|[(\[][^()\[\]]*[)\]])*[)\]]', re.IGNORECASE)
+TRAILING_CREDIT = re.compile(r'\s(?:-\s*from|(?:-\s*)?(?:feat|ft|featuring))\b.*$', re.IGNORECASE)
+VERSION = re.compile(
+	r'\b(?:remix|rmx|mix|live|reprise|unplugged|acoustic|instrumental|karaoke|version|edit|remaster|remastered|vault|cover|demo|'
+	r'dub|medley|slowed|lofi|lo-fi|male|female|duet|part)\b', re.IGNORECASE)
+
+
 def normalize_title(title):
 	"""
-	Normalizes a track title without credits such as '(From "Film")' or '[feat. Artist]'.
-	Other additions, like '(Remix)' or '(Live)', stay because they denote a different recording.
+	Normalizes a track title without credits. Additions that denote a different recording, like '(Remix)' or
+	'(feat. Artist - Live)', stay.
 	"""
-	credit = r'(?:from|feat|ft|featuring|original motion picture|original soundtrack)\b'
-	return normalize_name(re.sub(r'\(\s*' + credit + r'[^)]*\)|\[\s*' + credit + r'[^\]]*\]', ' ', title, flags=re.IGNORECASE).strip() or title)
+	def drop_credit(match):
+		return match.group() if VERSION.search(match.group()) else ' '
+	text = unicodedata.normalize('NFKC', title)
+	text = TRAILING_CREDIT.sub(drop_credit, BRACKETED_CREDIT.sub(drop_credit, text))
+	return normalize_name(text.strip() or title, drop_article=False)
 
 
 class SyncState(Enum):
@@ -171,7 +185,7 @@ class TrackPair(SyncPair):
 		Many songs share a title, so the artist or the album has to agree as well. A missing name agrees with nothing.
 		Different artists on albums of the same name, like 'Greatest Hits', also need the same track number,
 		unless one artist name contains the other, like 'Honey Singh' and 'Yo Yo Honey Singh'.
-		Only if neither side has any artist or album, an identical title is enough.
+		Only if neither side has any artist or album, the title is enough.
 		:rtype: bool
 		"""
 		if not self.titles_agree(candidate):

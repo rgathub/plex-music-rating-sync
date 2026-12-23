@@ -144,6 +144,27 @@ class TrackMatchingTest(unittest.TestCase):
 			with self.subTest(title=title):
 				self.assertMatches(tag('Mehbooba', 'Artist', 'One', track=1), PlexTrack(title, 'Artist', 'Two', index=2))
 
+	def test_rejects_another_version_named_inside_a_credit(self):
+		for version in (
+				'Guncha (feat. X Remix)', 'Guncha (From "Film" - Reprise)', 'Guncha [ft. DJ Y - Live]',
+				'Guncha feat. X (Remix)', 'Guncha (From the Vault)'):
+			with self.subTest(version=version):
+				self.assertRejected(tag('Guncha', 'Artist', 'Album'), PlexTrack(version, 'Artist', 'Album'))
+
+	def test_accepts_other_spellings_of_the_same_title(self):
+		for source, candidate in (
+				('Song', 'Song - From "Film"'), ('Song', 'Song feat. X'), ('Song', 'Song\uff08From "Film"\uff09'),
+				('Song', 'Song (From "Dil (The Heart) Se")'), ('Rock & Roll', 'Rock and Roll'),
+				("Don't Stop", 'Dont Stop'), ("Don't Stop", 'Don\u2019t Stop'), ('D\u00e9j\u00e0 Vu', 'Deja Vu')):
+			with self.subTest(source=source, candidate=candidate):
+				self.assertMatches(tag(source, 'Artist', 'Album'), PlexTrack(candidate, 'Artist', 'Album'))
+
+	def test_rejects_different_words(self):
+		# The Cyrillic words differ only in a letter that Unicode can write as a base letter plus a mark
+		for source, candidate in (('\u041c\u043e\u0439', '\u041c\u043e\u0438'), ('End', 'The End')):
+			with self.subTest(source=source):
+				self.assertRejected(tag(source, 'Artist', 'Album'), PlexTrack(candidate, 'Artist', 'Album'))
+
 	def test_prefers_the_exact_title(self):
 		credited = PlexTrack('Mehbooba (From "Sholay")', 'Artist', 'Album')
 		exact = PlexTrack('Mehbooba', 'Artist', 'Album')
