@@ -10,6 +10,7 @@ This project aims to provide a simple sync tool that synchronizes the track rati
 * synchronize: track ratings, playlists (not automatically generated)
 * supported local media players: [MediaMonkey](http://www.mediamonkey.com/)
 * dry run without applying any changes
+* finds the same track by its file (name, size and folder), or by its tags if the players do not share the files
 * automatically or manually resolve conflicting track ratings
 * logging
 

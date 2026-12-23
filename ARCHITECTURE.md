@@ -147,7 +147,15 @@ Represents the synchronization status:
 #### **`TrackPair` Class**
 Manages synchronization of individual tracks:
 
-**Matching Algorithm:**
+**Matching by file (`file_index.py`):**
+The destination library is read once, and a track is matched to the one stored in the same file:
+1. The file name and size are the same
+2. If that finds no or several tracks, the file name and its folder are the same
+3. The titles have to agree, unless one is missing
+
+Only the end of the path is compared, so the players may see the files under different roots, like `D:\Music` and `/data/Music`. If no single track is found, tags are used.
+
+**Matching by tags:**
 1. Searches destination for tracks matching artist and title
 2. Uses fuzzy string matching (`fuzzywuzzy`) to handle minor differences
 3. Calculates similarity scores based on:

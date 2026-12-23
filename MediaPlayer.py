@@ -88,6 +88,19 @@ class MediaPlayer(abc.ABC):
 		"""
 
 	@abc.abstractmethod
+	def read_all_tracks(self):
+		"""
+		:return: all tracks of the music library, in the same form in which search_tracks finds them by title
+		"""
+
+	def track_files(self, track):
+		"""
+		:return: the files of a track found by this player
+		:rtype: list of (path, size in bytes)
+		"""
+		return [(track.file_path, track.file_size)]
+
+	@abc.abstractmethod
 	def find_playlist(self, **nargs):
 		"""
 
@@ -254,7 +267,7 @@ class MediaMonkey(MediaPlayer):
 			else:
 				# Read tracks for this playlist
 				track_query = """
-					SELECT s.ID, s.SongTitle, s.Artist, s.Album, s.TrackNumber, s.Rating, s.SongPath
+					SELECT s.ID, s.SongTitle, s.Artist, s.Album, s.TrackNumber, s.Rating, s.SongPath, s.FileLength
 					FROM Songs s
 					INNER JOIN PlaylistSongs ps ON s.ID = ps.IDSong
 					WHERE ps.IDPlaylist = ?
@@ -291,6 +304,7 @@ class MediaMonkey(MediaPlayer):
 		tag = AudioTag(artist=artist, album=album, title=title, file_path=file_path)
 		tag.rating = self.get_normed_rating(row['Rating'])
 		tag.ID = row['ID']
+		tag.file_size = row['FileLength']
 		# TrackNumber is a text column with values such as '7', '07' or '7/12'; Plex uses integers
 		number = re.match(r'\s*(\d+)', str(row['TrackNumber'] or ''))
 		tag.track = int(number.group(1)) if number else 0
@@ -305,7 +319,7 @@ class MediaMonkey(MediaPlayer):
 		track_id = track.ID if isinstance(track, AudioTag) else track
 		
 		query = """
-			SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
+			SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath, FileLength
 			FROM Songs
 			WHERE ID = ?
 		"""
@@ -317,6 +331,14 @@ class MediaMonkey(MediaPlayer):
 		else:
 			self.logger.warning('Track with ID {} not found in database'.format(track_id))
 			return None
+
+	def read_all_tracks(self) -> List[AudioTag]:
+		self.cursor.execute("""
+			SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath, FileLength
+			FROM Songs
+			ORDER BY ID
+		""")
+		return [self._row_to_audiotag(row) for row in self.cursor.fetchall()]
 
 	def search_tracks(self, key: str, value: Union[bool, str]) -> List[AudioTag]:
 		"""
@@ -333,7 +355,7 @@ class MediaMonkey(MediaPlayer):
 		if key == "title":
 			# Search by exact title
 			query = """
-				SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
+				SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath, FileLength
 				FROM Songs
 				WHERE SongTitle = ? COLLATE NOCASE
 			"""
@@ -344,7 +366,7 @@ class MediaMonkey(MediaPlayer):
 			if value is not True:
 				raise ValueError('Only value=True (all rated tracks) is supported for key "rating".')
 			query = """
-				SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath
+				SELECT ID, SongTitle, Artist, Album, TrackNumber, Rating, SongPath, FileLength
 				FROM Songs
 				WHERE Rating > 0
 			"""
@@ -433,10 +455,10 @@ class PlexPlayer(MediaPlayer):
 	@staticmethod
 	def format(track):
 		# TODO maybe makes more sense to create a track class and make utility functions for __str__, artist, album, title, etc
-		try:
-			return ' - '.join([track.artist().title, track.album().title, track.title])
-		except TypeError:
+		if isinstance(track, AudioTag):
 			return ' - '.join([track.artist, track.album, track.title])
+		# track.artist() and track.album() would each send a request to the server
+		return ' - '.join([track.grandparentTitle or '', track.parentTitle or '', track.title or ''])
 
 	def connect(self, server, username, password='', token=''):
 		self.logger.info(f'Connecting to the Plex Server {server} with username {username}.')
@@ -500,13 +522,21 @@ class PlexPlayer(MediaPlayer):
 			self.music_library = music_libraries[int(choice)]
 
 	def read_track_metadata(self, track: plexapi.audio.Track) -> AudioTag:
-		tag = AudioTag(artist=track.grandparentTitle, album=track.parentTitle, title=track.title, file_path=track.locations[0])
+		file_path, file_size = next(iter(self.track_files(track)), (None, None))
+		tag = AudioTag(artist=track.grandparentTitle or '', album=track.parentTitle or '', title=track.title or '', file_path=file_path)
+		tag.file_size = file_size
 		tag.rating = self.get_normed_rating(track.userRating)
 		tag.track = track.index
 		# Read via vars(), because plexapi reloads the track from the server when an attribute is None
 		tag.track_artist = vars(track).get('originalTitle') or ''
 		tag.ID = track.key
 		return tag
+
+	def track_files(self, track: plexapi.audio.Track):
+		return [(part.file, part.size) for media in track.media for part in media.parts]
+
+	def read_all_tracks(self) -> List[plexapi.audio.Track]:
+		return self.music_library.searchTracks()
 
 	def create_playlist(self, title, tracks: List[plexapi.audio.Track]) -> Optional[plexapi.playlist.Playlist]:
 		self.logger.info('Creating playlist {} on the server'.format(title))

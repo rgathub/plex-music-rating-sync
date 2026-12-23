@@ -1,5 +1,6 @@
 import unittest
 
+from file_index import FileIndex
 from MediaPlayer import MediaMonkey, PlexPlayer
 from sync_items import AudioTag
 from sync_pair import SyncState, TrackPair
@@ -201,6 +202,53 @@ class TrackMatchingTest(unittest.TestCase):
 		right = PlexTrack('Intro', 'Various Artists', 'Indie Mix', index=9, original_title='The xx')
 		pair = self.match(tag('Intro', 'The xx', 'Live at Reading', track=1), wrong, right)
 		self.assertIs(pair.destination, right)
+
+
+class FileMatchingTest(unittest.TestCase):
+	def match(self, source, by_file, by_title=()):
+		"""Matches a source stored as Song.mp3, when Plex has by_file for that file and finds by_title by title"""
+		source.file_path, source.file_size = 'C:\\m\\Song.mp3', 10
+		player = PlexPlayer()
+		self.searches = []
+
+		def search_tracks(key, value):
+			self.searches.append(value)
+			return list(by_title)
+		player.search_tracks = search_tracks
+		pair = TrackPair(MediaMonkey(), player, source, FileIndex([(by_file, [('/data/Song.mp3', 10)])]))
+		self.score = pair.match()
+		return pair
+
+	def test_file_wins_over_better_tags(self):
+		same_file = PlexTrack('Song', 'Artist', 'Other', index=9)
+		same_tags = PlexTrack('Song', 'Artist', 'Album', index=1)
+		pair = self.match(tag('Song', 'Artist', 'Album'), same_file, [same_tags])
+		self.assertIs(pair.destination, same_file)
+		self.assertIs(pair.sync_state, SyncState.NEEDS_UPDATE)
+		self.assertEqual((self.score, self.searches), (100, []))
+
+	def test_file_matches_without_usable_artist_and_album(self):
+		candidate = PlexTrack('Song', 'Wrong Artist', 'Wrong Album')
+		self.assertIs(self.match(tag('Song', '', ''), candidate).destination, candidate)
+
+	def test_file_matches_when_a_title_is_missing(self):
+		for source, candidate in (('', 'Song'), ('Song', ''), ('Song', None)):
+			with self.subTest(source=source, candidate=candidate):
+				track = PlexTrack(candidate, 'Artist', 'Album')
+				self.assertIs(self.match(tag(source, 'Artist', 'Album'), track).destination, track)
+
+	def test_falls_back_to_tags_when_the_file_has_another_title(self):
+		same_tags = PlexTrack('Song', 'Artist', 'Album')
+		pair = self.match(tag('Song', 'Artist', 'Album'), PlexTrack('Unrelated', 'Artist', 'Album'), [same_tags])
+		self.assertIs(pair.destination, same_tags)
+
+	def test_falls_back_to_tags_when_the_file_is_unknown(self):
+		same_tags = PlexTrack('Song', 'Artist', 'Album')
+		player = PlexPlayer()
+		player.search_tracks = lambda key, value: [same_tags]
+		pair = TrackPair(MediaMonkey(), player, tag('Song', 'Artist', 'Album'), FileIndex([]))
+		pair.match()
+		self.assertIs(pair.destination, same_tags)
 
 
 if __name__ == '__main__':

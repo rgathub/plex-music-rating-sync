@@ -6,6 +6,7 @@ import numpy as np
 import re
 import unicodedata
 
+from file_index import FileIndex
 from MediaPlayer import MediaPlayer
 from sync_items import Playlist, AudioTag
 
@@ -104,7 +105,7 @@ class TrackPair(SyncPair):
 	rating_source = 0.0
 	rating_destination = 0.0
 
-	def __init__(self, source_player, destination_player, source_track: AudioTag):
+	def __init__(self, source_player, destination_player, source_track: AudioTag, file_index: FileIndex = None):
 		# """
 		# TODO: this is no longer true - not sure if it matters
 		# :type local_player: MediaPlayer.MediaPlayer
@@ -113,6 +114,8 @@ class TrackPair(SyncPair):
 		super(TrackPair, self).__init__(source_player, destination_player)
 		self.logger = logging.getLogger('PlexSync.TrackPair')
 		self.source = source_track
+		self.file_index = file_index  # of the destination player's library
+		self.matched_by_file = False
 
 	def albums_similarity(self, destination=None):
 		"""
@@ -177,7 +180,7 @@ class TrackPair(SyncPair):
 		return re.findall(r'\d+', a) == re.findall(r'\d+', b) and fuzz.ratio(a, b) >= self.name_agreement_threshold
 
 	def titles_agree(self, candidate):
-		return normalize_title(self.source.title) == normalize_title(candidate.title)
+		return normalize_title(self.source.title or '') == normalize_title(candidate.title or '')
 
 	def is_same_recording(self, candidate):
 		"""
@@ -208,10 +211,31 @@ class TrackPair(SyncPair):
 		no_albums = self.source.album in ('', None, self.source_player.album_empty_alias) and album in ('', self.destination_player.album_empty_alias)
 		return no_albums and not source_artists and not candidate_artists
 
+	def find_by_file(self):
+		"""
+		Finds the destination track that is stored in the same file. Known titles have to agree as well, because
+		unrelated files can share a name, and one file can contain several songs.
+		"""
+		if self.file_index is None:
+			return None
+		track = self.file_index.find(self.source.file_path, self.source.file_size)
+		if track is None or (self.source.title and track.title and not self.titles_agree(track)):
+			return None
+		return track
+
 	def match(self, candidates=None, match_threshold=50):
 		# TODO: threshold should be configurable
 		if self.source is None:
 			raise RuntimeError('Source track not set')
+
+		if candidates is None:
+			same_file = self.find_by_file()
+			if same_file is not None:
+				self.destination = same_file
+				self.matched_by_file = True
+				self.logger.debug('Found match by file for {}: {}'.format(self.source, self.destination_player.format(same_file)))
+				self.compare_ratings()
+				return 100
 
 		if not self.source.title:
 			self.sync_state = SyncState.ERROR
@@ -253,6 +277,11 @@ class TrackPair(SyncPair):
 				score, self.source, self.destination_player.format(self.destination)
 			))
 
+		self.compare_ratings()
+		return score
+
+	def compare_ratings(self):
+		"""Reads the ratings of the matched tracks and sets the sync state accordingly"""
 		self.rating_source = self.source.rating
 
 		# TODO make this a class method so that all code to get rating is standard
@@ -270,8 +299,6 @@ class TrackPair(SyncPair):
 			self.logger.warning('Found match with conflicting ratings: {} (Source: {} | Destination: {})'.format(
 				self.source, self.rating_source, self.rating_destination)
 			)
-
-		return score
 
 	def resolve_conflict(self):
 		prompt = {
@@ -357,7 +384,7 @@ class PlaylistPair(SyncPair):
 	# TODO: finish implementing playlist sync for MediaMonkey -> Plexfo
 	destination = None
 
-	def __init__(self, source_player, destination_player, local_playlist):
+	def __init__(self, source_player, destination_player, local_playlist, file_index: FileIndex = None):
 		"""
 		:type source_player: MediaPlayer.MediaPlayer
 		:type destination_player: MediaPlayer.PlexPlayer
@@ -366,6 +393,7 @@ class PlaylistPair(SyncPair):
 		super(PlaylistPair, self).__init__(source_player, destination_player)
 		self.logger = logging.getLogger('PlexSync.TrackPair')
 		self.local = local_playlist
+		self.file_index = file_index
 
 	def match(self):
 		"""
@@ -388,7 +416,7 @@ class PlaylistPair(SyncPair):
 		:rtype: bool
 		"""
 		self.logger.info('Synchronizing playlist {}'.format(self.local.name))
-		track_pairs = [TrackPair(self.source_player, self.destination_player, track) for track in self.local.tracks]
+		track_pairs = [TrackPair(self.source_player, self.destination_player, track, self.file_index) for track in self.local.tracks]
 		for pair in track_pairs:
 			pair.match()
 
