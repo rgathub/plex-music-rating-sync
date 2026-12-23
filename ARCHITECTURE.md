@@ -106,7 +106,7 @@ Provides a unified interface for all media players with:
 
 ##### **`MediaMonkey` Class**
 - Reads MediaMonkey's SQLite database (`MM.DB`) directly with Python's built-in `sqlite3`
-- Auto-detects the database under `%APPDATA%` (v4.x: `MediaMonkey\MM.DB`; v5.x, experimental: `MediaMonkey5\MM5.DB`), or takes `--db-path`
+- Auto-detects the database under `%APPDATA%` (v4.x: `MediaMonkey\MM.DB`; v5.x, experimental: `MediaMonkey5\MM5.DB`; the most recently modified one if both exist), or takes `--db-path`
 - Opens the database read-only, and reopens it with write access on the first rating update
 - Supports:
   - Reading/writing track ratings
@@ -155,7 +155,8 @@ Manages synchronization of individual tracks:
    - Album name similarity (with special handling for empty albums)
    - Title similarity
    - Weighted combination score
-4. Selects best match above threshold (configurable, default 30%)
+4. Only considers candidates whose artist (including the track artist on compilations) or album agrees (if both artists are known but differ, the track number has to match as well, unless one name contains the other), or whose title is identical when neither side has an artist or album
+5. Selects best match with a score of at least 50 out of 100
 
 **Conflict Resolution:**
 - Automatic mode: Uses newer rating (if timestamps available)
@@ -411,7 +412,7 @@ Represents a playlist:
 
 ## Testing Strategy
 
-**Current State:** No automated tests present
+**Current State:** Unit tests cover database detection, playlist reading, track numbers and track matching. Run them with `python -m unittest discover -t . -s tests`.
 
 **Recommended Testing:**
 1. **Dry-run mode:** Primary safety mechanism

@@ -2,6 +2,7 @@ import abc
 import logging
 import getpass
 import pathlib
+import re
 import sys
 import os
 import sqlite3
@@ -163,17 +164,7 @@ class MediaMonkey(MediaPlayer):
 		
 		# Auto-detect database location if not provided
 		if db_path is None:
-			# Prefer MediaMonkey 4.x; fall back to 5.x, which is experimental
-			appdata = os.getenv('APPDATA')
-			if appdata:
-				mm4_path = os.path.join(appdata, 'MediaMonkey', 'MM.DB')
-				mm5_path = os.path.join(appdata, 'MediaMonkey5', 'MM5.DB')
-				if os.path.exists(mm4_path):
-					db_path = mm4_path
-					self.logger.info('Found MediaMonkey 4.x database at: {}'.format(db_path))
-				elif os.path.exists(mm5_path):
-					db_path = mm5_path
-					self.logger.warning('Found MediaMonkey 5.x database at: {}. MediaMonkey 5 support is experimental and untested.'.format(db_path))
+			db_path = self._detect_database()
 		
 		if db_path is None or not os.path.exists(db_path):
 			self.logger.error('MediaMonkey database not found. Please specify the path with --db-path.')
@@ -200,6 +191,30 @@ class MediaMonkey(MediaPlayer):
 			self.logger.error('Failed to connect to MediaMonkey database: {}'.format(e))
 			sys.exit(1)
 
+	def _detect_database(self):
+		"""
+		Find the MediaMonkey database in the standard locations.
+		An old database stays behind after upgrading MediaMonkey, so the most recently modified one is used.
+		:return: path to the database, or None if there is none
+		"""
+		appdata = os.getenv('APPDATA')
+		if not appdata:
+			return None
+		mm4_path = os.path.join(appdata, 'MediaMonkey', 'MM.DB')
+		mm5_path = os.path.join(appdata, 'MediaMonkey5', 'MM5.DB')
+		found = sorted((p for p in (mm4_path, mm5_path) if os.path.exists(p)), key=os.path.getmtime, reverse=True)
+		if not found:
+			return None
+
+		db_path = found[0]
+		if db_path == mm4_path:
+			self.logger.info('Found MediaMonkey 4.x database at: {}'.format(db_path))
+		else:
+			self.logger.warning('Found MediaMonkey 5.x database at: {}. MediaMonkey 5 support is experimental.'.format(db_path))
+		for ignored in found[1:]:
+			self.logger.warning('Ignoring the less recently modified database at: {}. Use --db-path to select it.'.format(ignored))
+		return db_path
+
 	def create_playlist(self, title, tracks):
 		raise NotImplementedError
 
@@ -209,18 +224,18 @@ class MediaMonkey(MediaPlayer):
 	def read_child_playlists(self, parent_id, parent_name=''):
 		"""
 		Recursively read child playlists from database
-		:param parent_id: Parent playlist ID (-1 for root)
+		:param parent_id: Parent playlist ID (0 for root)
 		:param parent_name: Parent playlist name for hierarchy
 		:rtype: list<Playlist>
 		"""
 		playlists = []
 		
-		# Query child playlists
+		# Query child playlists. The column's own IUNICODE collation only exists inside MediaMonkey.
 		query = """
 			SELECT IDPlaylist, PlaylistName, isAutoPlaylist
 			FROM Playlists
 			WHERE ParentPlaylist = ?
-			ORDER BY PlaylistName
+			ORDER BY PlaylistName COLLATE NOCASE
 		"""
 		self.cursor.execute(query, (parent_id,))
 		
@@ -256,8 +271,8 @@ class MediaMonkey(MediaPlayer):
 
 	def read_playlists(self):
 		self.logger.info('Reading playlists from the {} player'.format(self.name()))
-		# Start with root playlists (ParentPlaylist = -1)
-		playlists = self.read_child_playlists(-1)
+		# Start with root playlists (ParentPlaylist = 0)
+		playlists = self.read_child_playlists(0)
 		self.logger.info('Found {} playlists'.format(len(playlists)))
 		return playlists
 
@@ -275,7 +290,9 @@ class MediaMonkey(MediaPlayer):
 		tag = AudioTag(artist=artist, album=album, title=title, file_path=file_path)
 		tag.rating = self.get_normed_rating(row['Rating'])
 		tag.ID = row['ID']
-		tag.track = row['TrackNumber'] or 0
+		# TrackNumber is a text column with values such as '7', '07' or '7/12'; Plex uses integers
+		number = re.match(r'\s*(\d+)', str(row['TrackNumber'] or ''))
+		tag.track = int(number.group(1)) if number else 0
 		return tag
 
 	def read_track_metadata(self, track) -> AudioTag:
@@ -476,6 +493,8 @@ class PlexPlayer(MediaPlayer):
 		tag = AudioTag(artist=track.grandparentTitle, album=track.parentTitle, title=track.title, file_path=track.locations[0])
 		tag.rating = self.get_normed_rating(track.userRating)
 		tag.track = track.index
+		# Read via vars(), because plexapi reloads the track from the server when an attribute is None
+		tag.track_artist = vars(track).get('originalTitle') or ''
 		tag.ID = track.key
 		return tag
 

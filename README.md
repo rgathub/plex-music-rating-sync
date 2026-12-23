@@ -58,7 +58,7 @@ optional arguments:
   --passwd PASSWD      The password for the plex user. NOT RECOMMENDED TO USE!
   --token TOKEN        Plex API token.  See https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/ for information on how to find your token
   --player PLAYER      Media player to synchronize with Plex [default is MediaMonkey]
-  --db-path DB_PATH    Path to the MediaMonkey database. Auto-detected under %APPDATA% if not specified.
+  --db-path DB_PATH    Path to the MediaMonkey database. Auto-detected under %APPDATA% if not specified (most recently modified one if there are several).
 ```
 Start the synchronization:
 `./sync_ratings.py --server <server_name> --username <my@email.com|user_name>`

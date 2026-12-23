@@ -6,6 +6,7 @@ class AudioTag(object):
 	def __init__(self, artist='', album='', title='', file_path=None):
 		self.album = album
 		self.artist = artist
+		self.track_artist = ''  # set when the track's own artist differs from the album artist
 		self.title = title
 		self.rating = 0
 		self.genre = ''

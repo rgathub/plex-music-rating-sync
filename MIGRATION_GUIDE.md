@@ -36,7 +36,7 @@ pip install -r requirements.txt
 
 ### 2. Locate Your MediaMonkey Database
 
-The tool will auto-detect your database in these locations:
+The tool will auto-detect your database in these locations. If both exist, it uses the most recently modified one and logs a warning; use `--db-path` to choose the other.
 
 **MediaMonkey 4.x:**
 ```
@@ -98,7 +98,7 @@ token = YOUR_PLEX_TOKEN
 ### MediaMonkey Version Compatibility
 
 - **MediaMonkey 4.x** - Supported
-- **MediaMonkey 5.x** - Experimental and untested. Its database uses a custom `IUNICODE` collation that Python's `sqlite3` does not provide, so some queries may fail with "no such collation sequence". Issue [#23](https://github.com/patzm/plex-music-rating-sync/issues/23) is not confirmed fixed.
+- **MediaMonkey 5.x** - Experimental and untested. Like the 4.x database, it uses a custom `IUNICODE` collation that Python's `sqlite3` does not provide. The tool's own queries avoid it, but other queries that sort or compare text columns fail with "no such collation sequence". Issue [#23](https://github.com/patzm/plex-music-rating-sync/issues/23) is not confirmed fixed.
 
 ### Limitations
 

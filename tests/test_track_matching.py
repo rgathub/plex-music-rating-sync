@@ -1,0 +1,166 @@
+import unittest
+
+from MediaPlayer import MediaMonkey, PlexPlayer
+from sync_items import AudioTag
+from sync_pair import SyncState, TrackPair
+
+
+class PlexTitle:
+	def __init__(self, title):
+		self.title = title
+
+
+class PlexTrack:
+	"""The parts of plexapi.audio.Track that matching reads"""
+
+	def __init__(self, title, artist, album, index=1, original_title=None):
+		self.title = title
+		self.grandparentTitle = artist
+		self.parentTitle = album
+		self.originalTitle = original_title
+		self.index = index
+		self.userRating = None
+
+	def artist(self):
+		return PlexTitle(self.grandparentTitle)
+
+	def album(self):
+		return PlexTitle(self.parentTitle)
+
+
+def tag(title, artist, album, track=1, track_artist=''):
+	result = AudioTag(artist=artist, album=album, title=title)
+	result.track = track
+	result.track_artist = track_artist
+	result.rating = 0.6
+	return result
+
+
+class TrackMatchingTest(unittest.TestCase):
+	def match(self, source, *candidates):
+		pair = TrackPair(MediaMonkey(), PlexPlayer(), source)
+		self.score = pair.match(candidates=list(candidates))
+		return pair
+
+	def assertMatches(self, source, candidate):
+		pair = self.match(source, candidate)
+		self.assertIs(pair.destination, candidate)
+		self.assertIs(pair.sync_state, SyncState.NEEDS_UPDATE)
+
+	def assertRejected(self, source, candidate):
+		pair = self.match(source, candidate)
+		self.assertIsNone(pair.destination)
+		self.assertIs(pair.sync_state, SyncState.ERROR)
+		self.assertEqual(self.score, 0)
+
+	def test_identical_track_scores_100(self):
+		self.match(tag('Song', 'Artist', 'Album'), PlexTrack('Song', 'Artist', 'Album'))
+		self.assertEqual(self.score, 100)
+
+	def test_rejects_same_title_and_number_by_another_artist(self):
+		self.assertRejected(tag('Intro', 'The xx', 'xx'), PlexTrack('Intro', 'Alt-J', 'An Awesome Wave'))
+
+	def test_rejects_artists_who_only_share_a_surname(self):
+		self.assertRejected(tag('Tum', 'Jagjit Singh', 'Marasim'), PlexTrack('Tum', 'Arijit Singh', 'Aashiqui'))
+
+	def test_rejects_when_only_the_various_artists_placeholder_agrees(self):
+		self.assertRejected(tag('Intro', 'Various Artists', 'Summer Hits'), PlexTrack('Intro', 'Various Artists', 'Piano Moods'))
+
+	def test_rejects_when_only_missing_albums_agree(self):
+		self.assertRejected(tag('Intro', 'The xx', ''), PlexTrack('Intro', 'Alt-J', '[Unknown Album]'))
+
+	def test_accepts_track_artist_on_a_compilation(self):
+		self.assertMatches(
+			tag('Intro', 'The xx', 'xx', track=1),
+			PlexTrack('Intro', 'Various Artists', 'Indie Mix', index=9, original_title='The xx'))
+
+	def test_accepts_track_artist_of_a_plex_source(self):
+		self.assertMatches(
+			tag('Intro', 'Various Artists', 'Indie Mix', track=9, track_artist='The xx'),
+			PlexTrack('Intro', 'The xx', 'xx', index=1))
+
+	def test_accepts_one_of_several_artists(self):
+		self.assertMatches(
+			tag('Hum To Yun', 'Jagjit Singh; Chitra Singh', '', track=0),
+			PlexTrack('Hum To Yun', 'Jagjit Singh', '5 CDs', index=4))
+
+	def test_accepts_artist_in_different_case(self):
+		self.assertMatches(
+			tag('Breathless', 'SHANKAR MAHADEVAN', ''), PlexTrack('Breathless', 'Shankar Mahadevan', 'Gems', index=3))
+
+	def test_accepts_agreeing_album_when_artist_is_missing(self):
+		self.assertMatches(
+			tag('Ez-Ez', '', 'Dhurandhar', track=2),
+			PlexTrack('Ez-Ez', 'Various Artists', 'Dhurandhar (Original Motion Picture Soundtrack)', index=2))
+
+	def test_accepts_identical_title_when_neither_side_has_artist_or_album(self):
+		self.assertMatches(tag('Raag Todi (Trad.)', '', '', track=0), PlexTrack('Raag Todi (Trad.)', 'Various Artists', '', index=4))
+
+	def test_rejects_different_title_when_neither_side_has_artist_or_album(self):
+		self.assertRejected(tag('Raag Todi', '', '', track=4), PlexTrack('Raag Todi (Trad.)', 'Various Artists', '', index=4))
+
+	def test_rejects_artist_whose_name_contains_the_other(self):
+		self.assertRejected(tag('Intro', 'Prince', 'Purple Rain'), PlexTrack('Intro', 'Prince Royce', 'Phase II'))
+
+	def test_rejects_album_whose_name_contains_the_other(self):
+		self.assertRejected(tag('Intro', '', 'Hits'), PlexTrack('Intro', 'ABBA', 'Greatest Hits'))
+
+	def test_rejects_different_artists_on_albums_with_the_same_name(self):
+		self.assertRejected(
+			tag('Intro', 'Queen', 'Greatest Hits', track=1), PlexTrack('Intro', 'ABBA', 'Greatest Hits', index=5))
+
+	def test_accepts_differently_credited_artists_with_same_album_and_track_number(self):
+		self.assertMatches(
+			tag('Sun Zara', 'Sonu Nigam', 'Lucky', track=3), PlexTrack('Sun Zara', 'Adnan Sami', 'Lucky', index=3))
+
+	def test_accepts_artists_that_differ_in_accents_punctuation_or_article(self):
+		for source, candidate in (
+				('Björk', 'Bjork'), ('A.R. Rahman', 'A R Rahman'), ('!!!', '!!!'), ('The Beatles', 'Beatles'),
+				('Simon & Garfunkel', 'Simon and Garfunkel'), ('Rihanna feat. Jay-Z', 'Rihanna')):
+			with self.subTest(source=source):
+				self.assertMatches(tag('Song', source, 'One', track=1), PlexTrack('Song', candidate, 'Two', index=2))
+
+	def test_accepts_soundtrack_suffix_without_matching_track_number(self):
+		self.assertMatches(
+			tag('Ez-Ez', '', 'Dhurandhar', track=0),
+			PlexTrack('Ez-Ez', 'Various Artists', 'Dhurandhar (Original Motion Picture Soundtrack)', index=2))
+
+	def test_prefers_the_exact_album_edition(self):
+		deluxe = PlexTrack('Song', 'Artist', 'Album (Deluxe)')
+		standard = PlexTrack('Song', 'Artist', 'Album')
+		for candidates in ((deluxe, standard), (standard, deluxe)):
+			self.assertIs(self.match(tag('Song', 'Artist', 'Album'), *candidates).destination, standard)
+
+	def test_rejects_low_score_despite_agreeing_artist(self):
+		self.assertRejected(tag('Love', 'Artist', 'One', track=1), PlexTrack('Love Story', 'Artist', 'Two', index=2))
+
+	def test_untitled_track_is_skipped(self):
+		pair = TrackPair(MediaMonkey(), PlexPlayer(), tag('', 'Artist', 'Album'))
+		self.assertEqual(pair.match(), 0)
+		self.assertIs(pair.sync_state, SyncState.ERROR)
+
+	def test_rejects_another_volume_of_a_numbered_compilation(self):
+		self.assertRejected(
+			tag('Intro', '', 'Now Thats What I Call Music 45'),
+			PlexTrack('Intro', 'Various Artists', 'Now Thats What I Call Music 46'))
+
+	def test_accepts_longer_artist_name_on_the_same_album_without_track_number(self):
+		self.assertMatches(
+			tag('Jewel', 'Nusrat Fateh Ali Khan', 'Star Crazy', track=0),
+			PlexTrack('Jewel', 'Ustad Nusrat Fateh Ali Khan', 'Star Crazy', index=2))
+
+	def test_accepts_longer_name_of_one_of_several_artists_on_the_same_album(self):
+		self.assertMatches(
+			tag('Bhagat Singh', 'Honey Singh; Diljeet Dosanjh', 'Singles', track=0),
+			PlexTrack('Bhagat Singh', 'Yo Yo Honey Singh', 'Singles', index=2))
+
+	def test_falls_back_to_the_candidate_that_agrees(self):
+		# The wrong artist's track outscores the right one on track number and album spelling
+		wrong = PlexTrack('Intro', 'The yy', 'Live at Rome', index=1)
+		right = PlexTrack('Intro', 'Various Artists', 'Indie Mix', index=9, original_title='The xx')
+		pair = self.match(tag('Intro', 'The xx', 'Live at Reading', track=1), wrong, right)
+		self.assertIs(pair.destination, right)
+
+
+if __name__ == '__main__':
+	unittest.main()
