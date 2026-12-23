@@ -3,9 +3,32 @@ from enum import Enum, auto
 from fuzzywuzzy import fuzz
 import logging
 import numpy as np
+import re
+import unicodedata
 
 from MediaPlayer import MediaPlayer
 from sync_items import Playlist, AudioTag
+
+
+def normalize_name(name):
+	"""Reduces a name to what matters for comparing it: no case, accents, punctuation or leading article"""
+	# Only Latin-style accents are dropped; combining marks of other scripts carry meaning
+	decomposed = re.sub('[\u0300-\u036f]', '', unicodedata.normalize('NFKD', name.casefold()))
+	words = ''.join(' ' if unicodedata.category(c)[0] in 'PS' else c for c in decomposed).split()
+	if len(words) > 1 and words[0] == 'the':
+		words = words[1:]
+	return ' '.join(words) or name.strip()
+
+
+def split_artists(name):
+	"""Splits a credit such as 'A; B feat. C' into the normalized names of the individual artists"""
+	parts = re.split(r'[;,/&]|\b(?:and|feat|ft|featuring)\b\.?', name, flags=re.IGNORECASE)
+	return [normalize_name(part) for part in parts if part.strip()] or [normalize_name(name)]
+
+
+def normalize_album(name):
+	"""Normalizes an album name without additions such as '(Deluxe)' or '[Original Motion Picture Soundtrack]'"""
+	return normalize_name(re.sub(r'\([^)]*\)|\[[^]]*\]', ' ', name).strip() or name)
 
 
 class SyncState(Enum):
@@ -53,7 +76,7 @@ class SyncPair(abc.ABC):
 
 class TrackPair(SyncPair):
 	# Artist and album names at least this similar (0-100) count as the same.
-	# Lower values accept artists who only share a surname.
+	# Lower values accept different artists who share a surname.
 	name_agreement_threshold = 90
 	rating_source = 0.0
 	rating_destination = 0.0
@@ -78,7 +101,7 @@ class TrackPair(SyncPair):
 		"""
 		if destination is None:
 			destination = self.destination
-		if self.both_albums_empty(destination=destination):
+		if self.both_albums_empty(destination=destination) or self.albums_agree(destination):
 			return 100
 		else:
 			if self.destination_player.name() == "PlexPlayer":
@@ -96,15 +119,17 @@ class TrackPair(SyncPair):
 
 	def artists_similarity(self, candidate):
 		"""
-		Determines how similar the artists are, ignoring case, word order and additional artists.
+		Determines how similar the most similar artists of both tracks are, ignoring additional artists.
 		On compilations the album artist is only a placeholder, so the track artists are compared as well.
 		:returns a similarity rating [0, 100]
 		:rtype: int
 		"""
 		return max((
-			fuzz.token_set_ratio(a, b)
-			for a in self.known_artists(self.source.artist, self.source.track_artist)
-			for b in self.candidate_artists(candidate)), default=0)
+			fuzz.ratio(a, b)
+			for source_artist in self.known_artists(self.source.artist, self.source.track_artist)
+			for candidate_artist in self.candidate_artists(candidate)
+			for a in split_artists(source_artist)
+			for b in split_artists(candidate_artist)), default=0)
 
 	@staticmethod
 	def known_artists(*artists):
@@ -116,35 +141,56 @@ class TrackPair(SyncPair):
 			return self.known_artists(candidate.grandparentTitle, vars(candidate).get('originalTitle'))
 		return self.known_artists(candidate.artist, candidate.track_artist)
 
+	def candidate_album(self, candidate):
+		return (candidate.parentTitle if self.destination_player.name() == "PlexPlayer" else candidate.album) or ''
+
+	def albums_agree(self, candidate):
+		"""Whether both albums are known and have the same name, apart from additions in parentheses"""
+		album = self.candidate_album(candidate)
+		if not self.source.album or not album or self.source_player.album_empty(self.source.album) or self.destination_player.album_empty(album):
+			return False
+		a, b = normalize_album(self.source.album), normalize_album(album)
+		# Volumes of a series differ in nothing but their number
+		return re.findall(r'\d+', a) == re.findall(r'\d+', b) and fuzz.ratio(a, b) >= self.name_agreement_threshold
+
 	def is_same_recording(self, candidate):
 		"""
 		Many songs share a title, so the artist or the album has to agree as well. A missing name agrees with nothing.
+		Different artists on albums of the same name, like 'Greatest Hits', also need the same track number,
+		unless one artist name contains the other, like 'Honey Singh' and 'Yo Yo Honey Singh'.
 		Only if neither side has any artist or album, an identical title is enough.
 		:rtype: bool
 		"""
 		if self.artists_similarity(candidate) >= self.name_agreement_threshold:
 			return True
-		album = candidate.parentTitle if self.destination_player.name() == "PlexPlayer" else candidate.album
-		has_source_album = bool(self.source.album) and not self.source_player.album_empty(self.source.album)
-		has_candidate_album = bool(album) and not self.destination_player.album_empty(album)
-		if not has_source_album and not has_candidate_album:
-			artists = self.known_artists(self.source.artist, self.source.track_artist) + self.candidate_artists(candidate)
-			return not artists and self.source.title.lower() == candidate.title.lower()
-		if not has_source_album or not has_candidate_album:
-			return False
-		return fuzz.token_set_ratio(self.source.album, album) >= self.name_agreement_threshold
+		source_artists = self.known_artists(self.source.artist, self.source.track_artist)
+		candidate_artists = self.candidate_artists(candidate)
+		if self.albums_agree(candidate):
+			if not source_artists or not candidate_artists:
+				return True
+			number = candidate.index if self.destination_player.name() == "PlexPlayer" else candidate.track
+			if number and self.source.track == number:
+				return True
+			return any(
+				fuzz.token_set_ratio(a, b, force_ascii=False) >= self.name_agreement_threshold
+				for source_artist in source_artists for candidate_artist in candidate_artists
+				for a in split_artists(source_artist) for b in split_artists(candidate_artist))
+		album = self.candidate_album(candidate)
+		no_albums = self.source.album in ('', None, self.source_player.album_empty_alias) and album in ('', self.destination_player.album_empty_alias)
+		return no_albums and not source_artists and not candidate_artists and self.source.title.lower() == candidate.title.lower()
 
 	def match(self, candidates=None, match_threshold=50):
 		# TODO: threshold should be configurable
 		if self.source is None:
 			raise RuntimeError('Source track not set')
 
+		if not self.source.title:
+			self.sync_state = SyncState.ERROR
+			self.logger.warning(f"Skipping track '{self.source}' stored at {self.source.file_path}, because it has no title.")
+			return 0
+
 		if candidates is None:
-			try:
-				candidates = self.destination_player.search_tracks(key="title", value=self.source.title)
-			except ValueError as e:
-				self.logger.error(f"Failed to search tracks for track '{self.source}' stored at {self.source.file_path}.")
-				raise e
+			candidates = self.destination_player.search_tracks(key="title", value=self.source.title)
 
 		if len(candidates) == 0:
 			self.sync_state = SyncState.ERROR
@@ -156,9 +202,10 @@ class TrackPair(SyncPair):
 			self.logger.warning('No match found for {}: neither artist nor album agree with any of the {} tracks with this title'.format(
 				self.source, len(candidates)))
 			return 0
-		candidates = same_recordings
+		# On equal scores the last candidate wins, so put the most literal album name (the same edition) last
+		candidates = sorted(same_recordings, key=lambda candidate: fuzz.ratio(self.source.album, self.candidate_album(candidate)))
 		scores = np.array([self.similarity(candidate) for candidate in candidates])
-		ranks = scores.argsort()
+		ranks = scores.argsort(kind='stable')
 		score = scores[ranks[-1]]
 		if score < match_threshold:
 			self.sync_state = SyncState.ERROR

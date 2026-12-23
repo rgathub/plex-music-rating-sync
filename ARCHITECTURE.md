@@ -155,7 +155,7 @@ Manages synchronization of individual tracks:
    - Album name similarity (with special handling for empty albums)
    - Title similarity
    - Weighted combination score
-4. Only considers candidates whose artist (including the track artist on compilations) or album agrees, or whose title is identical when neither side has an artist or album
+4. Only considers candidates whose artist (including the track artist on compilations) or album agrees (if both artists are known but differ, the track number has to match as well, unless one name contains the other), or whose title is identical when neither side has an artist or album
 5. Selects best match with a score of at least 50 out of 100
 
 **Conflict Resolution:**
