@@ -6,7 +6,7 @@
 
 ### Purpose
 - Synchronize track ratings between MediaMonkey and Plex
-- Synchronize playlists (non-auto-generated) between systems
+- Make playlists in Plex identical to those in MediaMonkey, including automatic ones
 - Support bidirectional sync (local ↔ Plex)
 - Provide conflict resolution for rating discrepancies
 - Offer dry-run mode for safe testing
@@ -121,7 +121,7 @@ Provides a unified interface for all media players with:
 - Opens the database read-only, and reopens it with write access on the first rating update
 - Supports:
   - Reading/writing track ratings
-  - Reading playlists
+  - Reading playlists. The database only has the rules of automatic playlists, so `load_auto_playlists()` asks the media server of the running MediaMonkey for their tracks
   - Searching the music library via SQL queries
   - Handling track metadata
 - Not supported yet: creating or updating playlists in MediaMonkey (`create_playlist`, `update_playlist` raise `NotImplementedError`)
@@ -193,7 +193,9 @@ Only the end of the path is compared, so the players may see the files under dif
 #### **`PlaylistPair` Class**
 Manages playlist synchronization:
 - Matches playlists by name
-- Makes tracks and their order identical to the source
+- Makes tracks and their order identical to the source (only the tracks if the source is in random order)
+- Leaves the destination unchanged if the source has no tracks
+- Looks up each track only once, even if it is in several playlists
 - Handles nested playlists (parent/child hierarchy)
 
 ---
@@ -272,9 +274,10 @@ Represents a playlist:
    - Match playlist by name on destination
    - Compare tracks and their order
    - Create playlist on destination if needed
-   - Add/remove/move tracks to match source
+   - Add missing tracks, remove others, move those out of place (unless dry-run)
+   - Read the playlist again and report an error if it is not identical
    ↓
-4. Apply changes (unless dry-run)
+4. Report playlists that could not be synchronized completely
 ```
 
 ---
@@ -308,7 +311,7 @@ Represents a playlist:
 
 ### Platform Requirements:
 - **Windows OS** (MediaMonkey is a Windows application; auto-detection looks under `%APPDATA%`)
-- **MediaMonkey v4.x** (v5.x is experimental and untested: its database uses a custom `IUNICODE` collation that Python's `sqlite3` lacks)
+- **MediaMonkey v4.x or v5.x** (writing ratings to v5.x is untested: its database uses a custom `IUNICODE` collation that Python's `sqlite3` lacks)
 - **Python 3.10+**
 
 ---
@@ -328,6 +331,7 @@ Represents a playlist:
 - `--reverse` - Sync direction (Plex → Local instead of Local → Plex)
 - `--dry` - Dry-run mode (no changes applied)
 - `--sync` - Items to sync: tracks, playlists, or both
+- `--skip-playlists` - Names of playlists that are not synchronized
 - `--log` - Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
 
 ---
@@ -356,7 +360,7 @@ Represents a playlist:
 
 1. **PlexAPI Admin Requirement:** PlexAPI appears to only work for PMS administrators
 2. **Bidirectional Sync:** Not fully implemented (Plex → Local playlists missing)
-3. **MediaMonkey Version:** Only v4.x is known to work; v5.x is experimental and untested
+3. **MediaMonkey Version:** Reading ratings and playlists works with v4.x and v5.x; writing ratings to v5.x (`--reverse`) is untested. Automatic playlists were only tested with v5.x
 4. **Windows Only:** MediaMonkey runs on Windows, and database auto-detection only checks `%APPDATA%`
 5. **No MediaMonkey playlist writes:** Plex → MediaMonkey playlist sync is not implemented
 6. **Single Player Support:** Currently only MediaMonkey (iTunes planned but not implemented)
@@ -431,7 +435,7 @@ Represents a playlist:
 
 ## Testing Strategy
 
-**Current State:** Unit tests cover database detection, playlist reading, track numbers and track matching. Run them with `python -m unittest discover -t . -s tests`.
+**Current State:** Unit tests cover database access, the media server, track matching, and rating and playlist synchronization. Run them with `python -m unittest discover -t . -s tests`.
 
 **Recommended Testing:**
 1. **Dry-run mode:** Primary safety mechanism

@@ -3,7 +3,7 @@
 ## Before You Start
 
 Make sure you have:
-1. MediaMonkey v4.x installed (v5.x support is experimental and untested)
+1. MediaMonkey v4.x or v5.x (including 2024) installed. Writing ratings to v5.x with `--reverse` is untested
 2. Python 3.10+ installed
 3. A Plex Media Server with music library
 4. Your Plex authentication token
@@ -81,7 +81,7 @@ python sync_ratings.py --server "YourPlexServerName" --username "your@email.com"
 
 ### Step 5: Playlist Sync
 
-Make playlists in Plex identical to those in MediaMonkey. Tracks that are only in the Plex playlist are removed from it:
+Make playlists in Plex identical to those in MediaMonkey. Tracks that are only in the Plex playlist are removed from it. For automatic playlists, MediaMonkey has to be running with sharing switched on (_Tools > Options > Media Sharing_). Use `--dry` first to see what would change:
 
 ```bash
 python sync_ratings.py --server "YourPlexServerName" --username "your@email.com" --token "YOUR_PLEX_TOKEN" --sync tracks playlists --log INFO

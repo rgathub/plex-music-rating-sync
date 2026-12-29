@@ -46,8 +46,24 @@ CREATE TABLE Playlists (
     PlaylistName TEXT,
     ParentPlaylist INTEGER,  -- Foreign key to parent playlist, 0 for root
     isAutoPlaylist INTEGER,  -- 0 = manual, 1 = auto-generated
-    QueryData TEXT,          -- SQL query for auto-playlists
+    QueryData TEXT,          -- Rules of auto-playlists
+    QueryDataJSON TEXT,      -- v5.x: the same rules as JSON, including the sort order
+    GUID TEXT,               -- Identifies the playlist in the media server
     PlaylistType INTEGER
+    -- ... additional columns
+);
+```
+
+The tracks of auto-playlists are not stored. MediaMonkey evaluates the rules, and shares the result through its UPnP/DLNA media server.
+
+### MediaServers Table
+The columns used to find the media server:
+
+```sql
+CREATE TABLE MediaServers (
+    ID INTEGER PRIMARY KEY,
+    Port INTEGER,
+    Enabled INTEGER          -- 1 = switched on
     -- ... additional columns
 );
 ```

@@ -16,7 +16,7 @@ This project aims to provide a simple sync tool that synchronizes the track rati
 
 ## Requirements
 * Windows
-* [MediaMonkey](http://www.mediamonkey.com/) v4.x. Support for v5.x is experimental and untested.
+* [MediaMonkey](http://www.mediamonkey.com/) v4.x or v5.x (including 2024). Writing ratings to v5.x with `--reverse` is untested.
 * _Plex Media Server_ (PMS)
 * Python 3.10 or higher with packages:
     * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.18.3 or newer
