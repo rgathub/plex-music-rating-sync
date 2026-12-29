@@ -86,6 +86,10 @@ class PlexSync:
 		ch_err.setLevel(logging.WARNING)
 		self.logger.addHandler(ch_err)
 
+		# Names of tracks can contain characters that the output does not support, for example if it is redirected to a file
+		if hasattr(sys.stdout, 'reconfigure'):
+			sys.stdout.reconfigure(errors='backslashreplace')
+
 		# Set up the verbose info / debug command line logger
 		ch_std = logging.StreamHandler(stream=sys.stdout)
 		ch_std.setFormatter(formatter_brief)

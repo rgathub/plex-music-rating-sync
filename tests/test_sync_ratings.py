@@ -1,5 +1,6 @@
 import contextlib
 import io
+import logging
 import os
 import tempfile
 import types
@@ -398,6 +399,27 @@ class SyncTest(unittest.TestCase):
 		with self.assertLogs('PlexSync', 'WARNING') as logs:
 			agent.sync()
 		self.assertIn('unrated', logs.output[0])
+
+
+class OutputTest(unittest.TestCase):
+	def test_characters_that_the_output_does_not_support_are_replaced(self):
+		"""Output that is redirected to a file uses the code page of Windows, which lacks most characters"""
+		logger = logging.getLogger('PlexSync')
+		self.addCleanup(setattr, logger, 'handlers', logger.handlers[:])
+		self.addCleanup(logger.setLevel, logger.level)
+		written = io.BytesIO()
+		output = io.TextIOWrapper(written, encoding='cp1252')
+		errors = io.StringIO()
+		options = types.SimpleNamespace(reverse=False, player='MediaMonkey', dry=True, log='info', server='server')
+		with mock.patch('logging.FileHandler', lambda **_: logging.NullHandler()), \
+				mock.patch('sys.stdout', output), mock.patch('sys.stderr', errors):
+			agent = PlexSync(options)
+			agent.logger.info('A\u2010B')
+			print('C\u2010D')
+			output.flush()
+		self.assertEqual(errors.getvalue(), '')
+		self.assertIn(b'A\\u2010B', written.getvalue())
+		self.assertIn(b'C\\u2010D', written.getvalue())
 
 
 class ParseArgsTest(unittest.TestCase):
