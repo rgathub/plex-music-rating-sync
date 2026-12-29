@@ -8,9 +8,9 @@ from unittest import mock
 
 from plexapi.exceptions import BadRequest
 
-from default_ratings import DefaultRatings
-from sync_items import AudioTag, Playlist
-from sync_pair import PlaylistPair
+from src.default_ratings import DefaultRatings
+from src.MediaPlayer import MediaMonkey
+from src.sync_items import AudioTag, Playlist
 from sync_ratings import PlexSync, parse_args
 
 
@@ -18,7 +18,7 @@ class SyncTest(unittest.TestCase):
 	def create(self, sync, reverse=False, include_unrated=None):
 		options = types.SimpleNamespace(
 			reverse=reverse, player='MediaMonkey', dry=False, sync=sync, log='critical',
-			server='server', username='user', passwd=None, token='token', db_path=None, include_unrated=include_unrated)
+			server='server', username='user', passwd=None, token='token', db_path=None, include_unrated=include_unrated, skip_playlists=['Skipped'])
 		with mock.patch.object(PlexSync, 'setup_logging'):
 			agent = PlexSync(options)
 		folder = tempfile.TemporaryDirectory()
@@ -64,7 +64,7 @@ class SyncTest(unittest.TestCase):
 		agent.source_player.read_playlists = lambda: [playlist]
 		agent.destination_player.read_all_tracks = mock.Mock(return_value=[self.plex_track])
 		agent.destination_player.find_playlist = lambda title: None
-		agent.destination_player.create_playlist = mock.Mock()
+		agent.destination_player.create_playlist = mock.Mock(return_value=None)
 		return agent
 
 	def test_rates_the_track_with_the_same_file(self):
@@ -109,18 +109,103 @@ class SyncTest(unittest.TestCase):
 		self.assertIn('2 playlists', self.sync_playlists_with_failure(create_playlist=ConnectionError('timeout')))
 		self.assertEqual(self.player.create_playlist.call_count, 1)
 
-	def test_adds_the_remaining_songs_when_one_is_refused(self):
+	def sync_existing_playlists(self, *playlists, auto=()):
+		"""
+		Syncs (name, songs) while Plex has a playlist for each name. The song x is not in Plex.
+		:return: the (name, songs) that were written
+		"""
 		agent = self.create(['playlists'])
-		songs = [types.SimpleNamespace(title=title, grandparentTitle='Artist', parentTitle='Album') for title in 'ab']
-		pair = PlaylistPair(agent.source_player, agent.destination_player, Playlist('List'))
-		pair.local.tracks = [AudioTag(title=song.title) for song in songs]
-		pair.destination = types.SimpleNamespace(title='List', items=lambda: [], addItems=mock.Mock(side_effect=[BadRequest('refused'), None]))
+		local = []
+		for name, songs in playlists:
+			local.append(Playlist(name))
+			local[-1].tracks = [AudioTag(title=song) for song in songs]
+			local[-1].is_auto_playlist = name in auto
+		written = []
+		agent.source_player.read_playlists = lambda: local
+		agent.destination_player.read_all_tracks = lambda: []
+		agent.destination_player.find_playlist = lambda title: title
+		agent.destination_player.update_playlist = lambda playlist, tracks, keep_order: written.append((playlist, ''.join(tracks))) or True
 
-		def match(track_pair):
-			track_pair.destination = next(song for song in songs if song.title == track_pair.source.title)
-		with mock.patch('sync_pair.TrackPair.match', match), self.assertLogs('PlexSync', 'ERROR'):
-			self.assertFalse(pair.sync())
-		self.assertEqual([call.args[0] for call in pair.destination.addItems.call_args_list], songs)
+		def match(pair):
+			pair.destination = None if pair.source.title == 'x' else pair.source.title
+		with mock.patch('src.sync_pair.TrackPair.match', match), self.assertLogs('PlexSync', 'INFO') as logs:
+			agent.sync()
+		self.logs = logs.output
+		self.warnings = [line for line in logs.output if line.startswith('WARNING')]
+		return written
+
+	def test_does_not_overwrite_an_automatic_playlist_that_could_not_be_read(self):
+		with mock.patch.object(MediaMonkey, 'load_auto_playlists', return_value=[]):
+			self.assertEqual(self.sync_existing_playlists(('Chill', 'a'), ('chill', 'b'), ('Other', 'c'), auto=['Chill']), [('Other', 'c')])
+		self.assertIn('same name', self.warnings[0])
+
+	def test_an_existing_playlist_gets_all_songs_in_order(self):
+		self.assertEqual(self.sync_existing_playlists(('A', 'cab')), [('A', 'cab')])
+		self.assertEqual(self.warnings, [])
+
+	def test_warns_about_songs_that_are_not_in_plex(self):
+		self.assertEqual(self.sync_existing_playlists(('A', 'axb')), [('A', 'ab')])
+		self.assertIn('1 of 3', self.warnings[0])
+
+	def test_does_not_clear_a_playlist_without_any_song_to_put_in(self):
+		self.assertEqual(self.sync_existing_playlists(('A', ''), ('B', 'x')), [])
+		self.assertEqual(len([line for line in self.warnings if 'unchanged' in line]), 2)
+
+	def test_playlists_with_the_same_name_do_not_overwrite_each_other(self):
+		# Plex ignores the case when looking for a title
+		self.assertEqual(self.sync_existing_playlists(('A', ''), ('A', 'ab'), ('a', 'c')), [('A', 'ab')])
+		self.assertIn('same name', self.warnings[0])
+
+	def test_skipped_playlists_are_not_synchronized(self):
+		self.assertEqual(self.sync_existing_playlists(('skipped', 'a'), ('B', 'b')), [('B', 'b')])
+		self.assertTrue(any('skipped' in line for line in self.logs))
+
+	def test_a_new_playlist_is_completed_after_creating_it(self):
+		agent = self.create_with_one_track(['playlists'])
+		agent.destination_player.create_playlist.return_value = 'new'
+		agent.destination_player.update_playlist = mock.Mock(return_value=True)
+		agent.sync()
+		agent.destination_player.update_playlist.assert_called_once_with('new', [self.plex_track], keep_order=True)
+
+	def test_synchronizes_automatic_playlists_that_could_be_read(self):
+		agent = self.create(['playlists'])
+		playlists = [Playlist(name) for name in ('Skipped', 'Unreadable', 'Random', 'Sorted')]
+		for playlist in playlists:
+			playlist.is_auto_playlist = True
+		playlists[2].is_random = True
+		song = AudioTag(title='Song')
+		song.ID = 1
+		asked = []
+
+		def load(auto_playlists):
+			asked.extend(playlist.name for playlist in auto_playlists)
+			for playlist in playlists[2:]:
+				playlist.tracks = [song]
+			return playlists[2:]
+		agent.source_player.read_playlists = lambda: playlists
+		agent.source_player.load_auto_playlists = load
+		agent.destination_player.read_all_tracks = lambda: []
+		agent.destination_player.find_playlist = lambda title: title
+		agent.destination_player.update_playlist = mock.Mock(return_value=True)
+		matched = []
+
+		def match(pair):
+			matched.append(pair.source)
+			pair.destination = 'remote'
+		with mock.patch('src.sync_pair.TrackPair.match', match):
+			agent.sync()
+		self.assertEqual(asked, ['Unreadable', 'Random', 'Sorted'])
+		self.assertEqual(agent.destination_player.update_playlist.call_args_list, [
+			mock.call('Random', ['remote'], keep_order=False), mock.call('Sorted', ['remote'], keep_order=True)])
+		self.assertEqual(matched, [song])  # looked up once, although it is in both playlists
+
+	def test_counts_a_playlist_that_is_not_identical_afterwards(self):
+		agent = self.create_with_one_track(['playlists'])
+		agent.destination_player.find_playlist = lambda title: title
+		agent.destination_player.update_playlist = lambda playlist, tracks, keep_order: False
+		with self.assertLogs('PlexSync', 'ERROR') as logs, self.assertRaises(SystemExit):
+			agent.sync()
+		self.assertIn('1 playlists', logs.output[-1])
 
 	def create_with_tracks(self, *ratings, **options):
 		"""
@@ -344,6 +429,12 @@ class ParseArgsTest(unittest.TestCase):
 		with open(template) as file:
 			line = next(line for line in file if line.startswith('#include_unrated'))
 		self.assertEqual(self.parse(config=line[1:]).include_unrated, 0.5)
+
+	def test_skipped_playlists_can_be_chosen(self):
+		self.assertIn('MissingMood', self.parse().skip_playlists)
+		self.assertIn('rate', self.parse().skip_playlists)
+		self.assertEqual(self.parse('--skip-playlists').skip_playlists, [])
+		self.assertEqual(self.parse(config='skip_playlists = [My List (1 hr), Radio]').skip_playlists, ['My List (1 hr)', 'Radio'])
 
 	def test_command_line_overrides_the_config_file(self):
 		self.assertEqual(self.parse('--include-unrated', '2', config='include_unrated = 1.5').include_unrated, 2)

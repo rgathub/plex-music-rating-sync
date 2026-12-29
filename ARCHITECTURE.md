@@ -6,7 +6,7 @@
 
 ### Purpose
 - Synchronize track ratings between MediaMonkey and Plex
-- Synchronize playlists (non-auto-generated) between systems
+- Make playlists in Plex identical to those in MediaMonkey, including automatic ones
 - Support bidirectional sync (local ↔ Plex)
 - Provide conflict resolution for rating discrepancies
 - Offer dry-run mode for safe testing
@@ -56,6 +56,17 @@
 
 ## Core Components
 
+`sync_ratings.py` in the main folder is the only file to run. The modules it uses are in the `src` package:
+
+| Module | Purpose |
+|---|---|
+| `MediaPlayer.py` | Access to MediaMonkey and Plex |
+| `media_server.py` | Reads automatic playlists from MediaMonkey's media server |
+| `sync_pair.py` | Matches and synchronizes tracks and playlists |
+| `file_index.py` | Finds tracks by their file |
+| `sync_items.py` | Track and playlist data |
+| `default_ratings.py` | Remembers ratings written by `--include-unrated` |
+
 ### 1. **Entry Point: `sync_ratings.py`**
 - Main executable script that orchestrates the entire synchronization process
 - Parses command-line arguments and configuration files
@@ -91,7 +102,7 @@ Located in [sync_ratings.py](sync_ratings.py)
 
 ---
 
-### 3. **Player Abstraction: `MediaPlayer.py`**
+### 3. **Player Abstraction: `src/MediaPlayer.py`**
 Defines the abstract interface and concrete implementations for media players.
 
 #### **Abstract Base Class: `MediaPlayer`**
@@ -110,7 +121,7 @@ Provides a unified interface for all media players with:
 - Opens the database read-only, and reopens it with write access on the first rating update
 - Supports:
   - Reading/writing track ratings
-  - Reading playlists
+  - Reading playlists. The database only has the rules of automatic playlists, so `load_auto_playlists()` asks the media server of the running MediaMonkey for their tracks
   - Searching the music library via SQL queries
   - Handling track metadata
 - Not supported yet: creating or updating playlists in MediaMonkey (`create_playlist`, `update_playlist` raise `NotImplementedError`)
@@ -131,7 +142,7 @@ Provides a unified interface for all media players with:
 
 ---
 
-### 4. **Synchronization Logic: `sync_pair.py`**
+### 4. **Synchronization Logic: `src/sync_pair.py`**
 
 #### **`SyncPair` (Abstract Base Class)**
 Defines the contract for pairing and synchronizing items between source and destination.
@@ -147,7 +158,7 @@ Represents the synchronization status:
 #### **`TrackPair` Class**
 Manages synchronization of individual tracks:
 
-**Matching by file (`file_index.py`):**
+**Matching by file (`src/file_index.py`):**
 The destination library is read once, and a track is matched to the one stored in the same file:
 1. The file name and size are the same
 2. The folder decides between several such files. If size and folder point to different files, tags are used instead
@@ -182,12 +193,14 @@ Only the end of the path is compared, so the players may see the files under dif
 #### **`PlaylistPair` Class**
 Manages playlist synchronization:
 - Matches playlists by name
-- Syncs track memberships
+- Makes tracks and their order identical to the source (only the tracks if the source is in random order)
+- Leaves the destination unchanged if the source has no tracks
+- Looks up each track only once, even if it is in several playlists
 - Handles nested playlists (parent/child hierarchy)
 
 ---
 
-### 5. **Data Models: `sync_items.py`**
+### 5. **Data Models: `src/sync_items.py`**
 
 #### **`AudioTag` Class**
 Lightweight data structure representing track metadata:
@@ -202,7 +215,7 @@ Lightweight data structure representing track metadata:
 Represents a playlist:
 - Name (with parent hierarchy support)
 - Track list
-- Auto-playlist flag (filters out auto-generated playlists)
+- Auto-playlist flag (tracks are read from MediaMonkey's media server instead of the database)
 
 ---
 
@@ -254,15 +267,17 @@ Represents a playlist:
 ```
 1. Read Playlists from Source
    ↓
-2. Filter out auto-generated playlists
+2. Leave out skipped playlists, and read the tracks of
+   automatic ones from MediaMonkey's media server (src/media_server.py)
    ↓
 3. For each playlist:
    - Match playlist by name on destination
-   - Compare track memberships
+   - Compare tracks and their order
    - Create playlist on destination if needed
-   - Add/remove tracks to match source
+   - Add missing tracks, remove others, move those out of place (unless dry-run)
+   - Read the playlist again and report an error if it is not identical
    ↓
-4. Apply changes (unless dry-run)
+4. Report playlists that could not be synchronized completely
 ```
 
 ---
@@ -296,7 +311,7 @@ Represents a playlist:
 
 ### Platform Requirements:
 - **Windows OS** (MediaMonkey is a Windows application; auto-detection looks under `%APPDATA%`)
-- **MediaMonkey v4.x** (v5.x is experimental and untested: its database uses a custom `IUNICODE` collation that Python's `sqlite3` lacks)
+- **MediaMonkey v4.x or v5.x** (writing ratings to v5.x is untested: its database uses a custom `IUNICODE` collation that Python's `sqlite3` lacks)
 - **Python 3.10+**
 
 ---
@@ -316,6 +331,7 @@ Represents a playlist:
 - `--reverse` - Sync direction (Plex → Local instead of Local → Plex)
 - `--dry` - Dry-run mode (no changes applied)
 - `--sync` - Items to sync: tracks, playlists, or both
+- `--skip-playlists` - Names of playlists that are not synchronized
 - `--log` - Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
 
 ---
@@ -344,7 +360,7 @@ Represents a playlist:
 
 1. **PlexAPI Admin Requirement:** PlexAPI appears to only work for PMS administrators
 2. **Bidirectional Sync:** Not fully implemented (Plex → Local playlists missing)
-3. **MediaMonkey Version:** Only v4.x is known to work; v5.x is experimental and untested
+3. **MediaMonkey Version:** Reading ratings and playlists works with v4.x and v5.x; writing ratings to v5.x (`--reverse`) is untested. Automatic playlists were only tested with v5.x
 4. **Windows Only:** MediaMonkey runs on Windows, and database auto-detection only checks `%APPDATA%`
 5. **No MediaMonkey playlist writes:** Plex → MediaMonkey playlist sync is not implemented
 6. **Single Player Support:** Currently only MediaMonkey (iTunes planned but not implemented)
@@ -419,7 +435,7 @@ Represents a playlist:
 
 ## Testing Strategy
 
-**Current State:** Unit tests cover database detection, playlist reading, track numbers and track matching. Run them with `python -m unittest discover -t . -s tests`.
+**Current State:** Unit tests cover database access, the media server, track matching, and rating and playlist synchronization. Run them with `python -m unittest discover -t . -s tests`.
 
 **Recommended Testing:**
 1. **Dry-run mode:** Primary safety mechanism

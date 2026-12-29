@@ -1,6 +1,6 @@
 import unittest
 
-from file_index import FileIndex
+from src.file_index import FileIndex
 
 
 class FileIndexTest(unittest.TestCase):

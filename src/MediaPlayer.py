@@ -1,6 +1,9 @@
 import abc
+from bisect import bisect_left
+from collections import Counter, defaultdict, deque
 import logging
 import getpass
+import json
 import pathlib
 import re
 import sys
@@ -8,12 +11,13 @@ import os
 import sqlite3
 import plexapi.playlist
 import plexapi.audio
-from plexapi.exceptions import BadRequest, NotFound, Unauthorized
+from plexapi.exceptions import BadRequest, NotFound, PlexApiException, Unauthorized
 from plexapi.myplex import MyPlexAccount
 import time
 from typing import List, Optional, Union
 
-from sync_items import AudioTag, Playlist
+from .media_server import MediaServer, MediaServerError
+from .sync_items import AudioTag, Playlist
 
 
 class MediaPlayer(abc.ABC):
@@ -127,13 +131,13 @@ class MediaPlayer(abc.ABC):
 		pass
 
 	@abc.abstractmethod
-	def update_playlist(self, playlist, track, present: bool):
-		"""Updates the playlist, unless in dry run
-		:param playlist:
-			The playlist native to this player that shall be updated
-		:param track:
-			The track to update
-		:param present:
+	def update_playlist(self, playlist, tracks: List[object], keep_order=True) -> bool:
+		"""
+		Makes the playlist contain exactly these tracks in this order, unless in dry run
+		:param playlist: The playlist native to this player that shall be updated
+		:param tracks: The tracks native to this player
+		:param keep_order: whether the order matters. Otherwise new tracks are added at the end.
+		:return: whether the playlist is as requested
 		"""
 
 	@abc.abstractmethod
@@ -245,8 +249,9 @@ class MediaMonkey(MediaPlayer):
 		playlists = []
 		
 		# Query child playlists. The column's own IUNICODE collation only exists inside MediaMonkey.
+		# Some columns are missing in older versions.
 		query = """
-			SELECT IDPlaylist, PlaylistName, isAutoPlaylist
+			SELECT *
 			FROM Playlists
 			WHERE ParentPlaylist = ?
 			ORDER BY PlaylistName COLLATE NOCASE
@@ -260,10 +265,12 @@ class MediaMonkey(MediaPlayer):
 			
 			playlist = Playlist(playlist_name, parent_name=parent_name)
 			playlist.is_auto_playlist = is_auto
+			playlist.guid = row['GUID'] if 'GUID' in row.keys() else None
+			playlist.is_random = is_auto and self._is_random(row)
 			playlists.append(playlist)
 			
 			if is_auto:
-				self.logger.debug('Skipping to read tracks for auto playlist {}'.format(playlist.name))
+				self.logger.debug('Tracks of auto playlist {} are not in the database'.format(playlist.name))
 			else:
 				# Read tracks for this playlist
 				track_query = """
@@ -282,6 +289,54 @@ class MediaMonkey(MediaPlayer):
 			playlists.extend(child_playlists)
 		
 		return playlists
+
+	@staticmethod
+	def _is_random(row):
+		"""Whether the rules of an automatic playlist shuffle the tracks, at least those that are equal otherwise"""
+		columns = row.keys()
+		try:
+			if 'QueryDataJSON' in columns and row['QueryDataJSON']:
+				return any(order['field'] == 'random' for order in json.loads(row['QueryDataJSON']).get('sortOrders', []))
+			return '%RANDOM%' in row['QueryData']  # version 4
+		except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+			return True  # not known, so do not rely on the order
+
+	def _find_media_server(self) -> Optional[MediaServer]:
+		try:
+			self.cursor.execute('SELECT Port FROM MediaServers WHERE Enabled = 1 ORDER BY ID')
+			row = self.cursor.fetchone()
+		except sqlite3.OperationalError:  # the table is missing in older versions
+			return None
+		return MediaServer(row['Port']) if row else None
+
+	def load_auto_playlists(self, playlists: List[Playlist]) -> List[Playlist]:
+		"""
+		Reads the tracks of automatic playlists from the media server of MediaMonkey, because the database only has their rules
+		:return: the playlists that could be read completely
+		"""
+		server = self._find_media_server()
+		if server is None:
+			self.logger.warning('Skipping {} automatic playlists: sharing is switched off in MediaMonkey (Tools > Options > Media Sharing)'.format(len(playlists)))
+			return []
+		self.logger.info('Reading {} automatic playlists from the running MediaMonkey'.format(len(playlists)))
+		tracks = {track.ID: track for track in self.read_all_tracks()}
+		loaded = []
+		for position, playlist in enumerate(playlists):
+			if not playlist.guid:
+				self.logger.warning('Skipping automatic playlist {}: it has no GUID in the database'.format(playlist.name))
+				continue
+			try:
+				playlist.tracks = [tracks[song_id] for song_id in server.read_playlist(playlist.guid)]
+				loaded.append(playlist)
+			except MediaServerError as e:
+				self.logger.warning('Skipping automatic playlist {}: {}'.format(playlist.name, e))
+			except KeyError as e:
+				self.logger.warning('Skipping automatic playlist {}: song {} is not in the database'.format(playlist.name, e))
+			except OSError as e:
+				self.logger.warning('Skipping {} automatic playlists, because MediaMonkey does not answer. Is it running? ({})'.format(
+					len(playlists) - position, e))
+				break
+		return loaded
 
 	def read_playlists(self):
 		self.logger.info('Reading playlists from the {} player'.format(self.name()))
@@ -395,7 +450,7 @@ class MediaMonkey(MediaPlayer):
 		self.logger.info(f'Found {len(tags)} tracks.')
 		return tags
 
-	def update_playlist(self, playlist, track, present):
+	def update_playlist(self, playlist, tracks, keep_order=True):
 		raise NotImplementedError
 
 	def update_rating(self, track, rating):
@@ -453,6 +508,7 @@ class PlexPlayer(MediaPlayer):
 	maximum_connection_attempts = 3
 	rating_maximum = 10
 	album_empty_alias = '[Unknown Album]'
+	playlist_batch_size = 100  # tracks per request, because they are part of the URL
 
 	def __init__(self):
 		super(PlexPlayer, self).__init__()
@@ -560,7 +616,8 @@ class PlexPlayer(MediaPlayer):
 			if tracks is None or len(tracks) == 0:
 				self.logger.warning('Playlist {} can not be created without supplying at least one track. Skipping.'.format(title))
 				return None
-			return self.plex_api_connection.createPlaylist(title=title, items=tracks)
+			# The caller adds the others with update_playlist
+			return self.plex_api_connection.createPlaylist(title=title, items=tracks[:self.playlist_batch_size])
 
 	def read_playlists(self):
 		raise NotImplementedError
@@ -607,21 +664,102 @@ class PlexPlayer(MediaPlayer):
 			raise KeyError(f"Invalid search mode {key}.")
 		return matches
 
-	def update_playlist(self, playlist, track, present):
+	def update_playlist(self, playlist: plexapi.playlist.Playlist, tracks: List[plexapi.audio.Track], keep_order=True) -> bool:
+		if playlist.smart or playlist.playlistType != 'audio':
+			raise BadRequest('{} is not a plain music playlist in Plex'.format(playlist.title))
+		def is_identical():
+			existing = [entry.key for entry in playlist.items()]
+			return existing == wanted if keep_order else Counter(existing) == Counter(wanted)
+
+		tracks = list({track.key: track for track in tracks}.values())  # Plex ignores repeated tracks
+		wanted = [track.key for track in tracks]
+		entries = playlist.items()
+		if is_identical():
+			self.logger.debug('Playlist {} is up to date'.format(playlist.title))
+			return True
+
+		missing, surplus = [], []
+		available = Counter(entry.key for entry in entries)
+		for track in tracks:
+			if available[track.key] > 0:
+				available[track.key] -= 1
+			else:
+				missing.append(track)
+		for entry in reversed(entries):
+			if available[entry.key] > 0:
+				available[entry.key] -= 1
+				surplus.append(entry)
+		self.logger.info('Updating playlist {}: {} tracks to add, {} to remove{}'.format(
+			playlist.title, len(missing), len(surplus), ', order is adjusted if needed' if keep_order else ''))
+		if self.dry_run:
+			return True
+
+		# Add before removing, so that an interruption does not leave an empty playlist
+		for start in range(0, len(missing), self.playlist_batch_size):
+			self._add_to_playlist(playlist, missing[start:start + self.playlist_batch_size])
+		playlist.reload()
+		if not any(entry.key in wanted for entry in playlist.items()):
+			self.logger.error('Leaving playlist {} as it is, because none of the tracks could be added'.format(playlist.title))
+			return False
+		for entry in surplus:
+			self._edit_playlist_entry(playlist, entry, remove=True)
+		playlist.reload()
+		if keep_order:
+			self._sort_playlist(playlist, wanted)
+			playlist.reload()
+		if not is_identical():
+			self.logger.error('Playlist {} is not identical to the original'.format(playlist.title))
+			return False
+		return True
+
+	def _add_to_playlist(self, playlist, tracks):
+		try:
+			playlist.addItems(tracks)
+		except PlexApiException as e:
+			if len(tracks) == 1:
+				self.logger.error('Failed to add {} to playlist {}: {}'.format(self.format(tracks[0]), playlist.title, e))
+				return
+			for track in tracks:  # find out which one is refused
+				self._add_to_playlist(playlist, [track])
+
+	@staticmethod
+	def _edit_playlist_entry(playlist, entry, remove=False, after=None):
 		"""
-		:type playlist: plexapi.playlist.Playlist
-		:type track: plexapi.audio.Track
-		:type present: bool
-		:return:
+		Removes the entry, or moves it behind another one, or to the start. Unlike the methods of plexapi, this does not
+		search the playlist for the entry.
 		"""
-		if present:
-			self.logger.debug('Adding {} to playlist {}'.format(self.format(track), playlist.title))
-			if not self.dry_run:
-				playlist.addItems(track)
+		server = playlist._server
+		path = '{}/items/{}'.format(playlist.key, entry.playlistItemID)
+		if remove:
+			server.query(path, method=server._session.delete)
 		else:
-			self.logger.debug('Removing {} from playlist {}'.format(self.format(track), playlist.title))
-			if not self.dry_run:
-				playlist.removeItems(track)
+			server.query(path + '/move' + ('?after={}'.format(after.playlistItemID) if after is not None else ''), method=server._session.put)
+
+	def _sort_playlist(self, playlist, wanted):
+		"""Moves as few entries as possible, because each move is a request"""
+		positions = defaultdict(deque)
+		entries = playlist.items()
+		for position, entry in enumerate(entries):
+			positions[entry.key].append(position)
+		order = [positions[key].popleft() for key in wanted if positions[key]]
+
+		# Entries of the longest increasing subsequence are in the right order already
+		ends, previous = [], {}
+		for position in order:
+			length = bisect_left(ends, position)
+			previous[position] = ends[length - 1] if length > 0 else None
+			ends[length:length + 1] = [position]
+		in_order = set()
+		position = ends[-1] if ends else None
+		while position is not None:
+			in_order.add(position)
+			position = previous[position]
+
+		after = None
+		for position in order:
+			if position not in in_order:
+				self._edit_playlist_entry(playlist, entries[position], after=after)
+			after = entries[position]
 
 	def update_rating(self, track, rating):
 		self.logger.debug('Updating rating of track "{}" to {} stars'.format(

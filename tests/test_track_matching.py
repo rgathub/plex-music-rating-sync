@@ -1,9 +1,9 @@
 import unittest
 
-from file_index import FileIndex
-from MediaPlayer import MediaMonkey, PlexPlayer
-from sync_items import AudioTag
-from sync_pair import SyncState, TrackPair
+from src.file_index import FileIndex
+from src.MediaPlayer import MediaMonkey, PlexPlayer
+from src.sync_items import AudioTag
+from src.sync_pair import SyncState, TrackPair
 
 
 class PlexTitle:
