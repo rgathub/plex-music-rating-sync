@@ -36,7 +36,7 @@ The main file is `sync_ratings.py`.
 **Note:** The tool reads MediaMonkey's SQLite database directly. Close MediaMonkey while syncing ratings back to it (`--reverse`), or the database may be locked.
 
 Usage description:
-*Note: default values of command line arguments can be provided by editing config.ini*
+*Note: default values of command line arguments can be provided in `config.ini`, see [Configuration file](#configuration-file)*
 ```
 usage: sync_ratings.py [-h] [--dry] [--reverse] [--skip-playlists [NAME ...]] [--include-unrated [STARS]] [--log LOG] [--passwd PASSWD] [--token TOKEN]
                        [--sync ITEM] [--player PLAYER] [--db-path DB_PATH] --server SERVER --username USERNAME
@@ -70,6 +70,17 @@ The tool will automatically detect your MediaMonkey database location. If needed
 
 Using the `--dry` flag in combination with `--log DEBUG` is recommended to see what changes will be made.
 
+Messages are also written to `sync_ratings.log` in the folder you run the tool from. Each run replaces the log of the previous one.
+
+### Configuration file
+To avoid typing the same arguments every time, copy `config.ini.template` to `config.ini` and fill in the values you need:
+```ini
+server = YourPlexServerName
+username = your@email.com
+token = YOUR_PLEX_TOKEN
+```
+Then run `python sync_ratings.py` in the same folder. Arguments on the command line take precedence. Keep `config.ini` private, because the token gives access to your Plex account.
+
 ### Playlists
 With `--sync playlists`, playlists in Plex are made identical to those in MediaMonkey, including the order.
 
@@ -88,11 +99,22 @@ Existing ratings are never changed by this option, and MediaMonkey is not change
 
 **Note:** Plex can not tell these ratings from your own, so the tool remembers them in `default_ratings.json` in the folder you run it from. A later sync with `--reverse` skips them, unless you changed the rating in Plex. Keep this file, otherwise they are copied to MediaMonkey. That also happens to ratings added by versions that did not have this file yet. If you rate the track in MediaMonkey afterwards, it is reported as a conflict.
 
+### Scheduled runs
+To synchronize playlists regularly, create a basic task in the Windows Task Scheduler that starts a program:
+
+* Program: the full path of `python.exe`
+* Arguments: `sync_ratings.py --sync playlists`
+* Start in: the folder of this repository, so that `config.ini` is found
+
+MediaMonkey has to be running at that time for automatic playlists. Synchronizing ratings is less suited for this, because the tool stops and asks what to do if there are conflicting ratings.
+
 ## Current issues
 * the [PlexAPI](https://pypi.org/project/PlexAPI/) seems to be only working for the administrator of the PMS.
 * playlist synchronization from Plex to local player not implemented
 
-See [QUICK_START.md](QUICK_START.md) for a step-by-step guide and solutions to common problems.
+## Common problems
+* **"MediaMonkey database not found":** specify the file with `--db-path`. It is usually `%APPDATA%\MediaMonkey\MM.DB` (v4.x) or `%APPDATA%\MediaMonkey5\MM5.DB` (v5.x).
+* **"database is locked" with `--reverse`:** close MediaMonkey and run the tool again.
 
 ## Potential next features
 With the current state I have completed all functionality I desired to have.
