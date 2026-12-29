@@ -29,10 +29,10 @@ Tracks are matched by file first:
 
 Only the end of the path is compared, so the players may see the files under different roots, like `D:\Music` and `/data/Music`.
 
-If no single track is found, tags are compared with `difflib`. Only tracks with the same title are considered, apart from credits such as `(feat. Artist)`; remixes and live versions do not match the original. The artist or album has to agree as well, and the best match needs a score of at least 50 out of 100.
+If no single track is found, the other player is searched for the title, and the tags of the results are compared with `difflib`. Plex also finds longer titles that contain the searched one, MediaMonkey only the same title. Of the results, only those with the same title are considered, apart from credits such as `(feat. Artist)`; remixes and live versions do not match the original. The artist or album has to agree as well, and the best match needs a score of at least 50 out of 100.
 
 ## Ratings
-Each pair of tracks gets a `SyncState`. If only one side has a rating, it is copied in the direction of the synchronization. If both have different ratings, the user chooses which ones to keep, for all tracks or one by one.
+Each pair of tracks gets a `SyncState`. Only tracks that have a rating in the source are synchronized. If the other side has no rating, it is copied there. If both have different ratings, the user chooses which ones to keep, for all tracks or one by one.
 
 ## Playlists
 Playlists are matched by name and made identical to the source, only in the direction from MediaMonkey to Plex:
@@ -48,7 +48,7 @@ A playlist without tracks in MediaMonkey, or one that could not be read, leaves 
 If Plex refuses a single rating or playlist, it is logged and counted, and the others continue. If the connection is lost, the remaining ones are skipped.
 
 ## Adding a player
-Implement the abstract methods of `MediaPlayer`, and add the class to `PlexSync.get_player()`.
+Implement the abstract methods of `MediaPlayer` and `connect()`, and add the class to `PlexSync.get_player()`. `--include-unrated` also needs `read_unrated_tracks()`, and automatic playlists need `load_auto_playlists()`.
 
 ## Tests
 The unit tests need neither MediaMonkey nor Plex:
