@@ -139,7 +139,7 @@ WHERE ID = ?;
 
 1. **Rating Scale:** MediaMonkey uses 0-100 internally, which needs to be normalized to 0-1 for this project
 2. **Empty Albums:** MediaMonkey may use NULL or empty string for tracks without albums
-3. **Case Sensitivity:** SQLite is case-insensitive by default for ASCII characters
+3. **Case Sensitivity:** SQLite compares text case-sensitively, unless the query uses `COLLATE NOCASE` (ASCII characters only)
 4. **Transactions:** Always use transactions when updating to prevent corruption
 5. **File Locking:** MediaMonkey may lock the database when running; consider read-only access or ensure MM is closed
 6. **Collation:** Text columns use MediaMonkey's own `IUNICODE` collation. Outside MediaMonkey, sorting or comparing them fails unless the query names another one, such as `COLLATE NOCASE`

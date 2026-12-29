@@ -16,7 +16,7 @@ This project aims to provide a simple sync tool that synchronizes the track rati
 
 ## Requirements
 * Windows
-* [MediaMonkey](http://www.mediamonkey.com/) v4.x or v5.x (including 2024). Writing ratings to v5.x with `--reverse` is untested.
+* [MediaMonkey](http://www.mediamonkey.com/) v4.x or v5.x (including 2024). Writing ratings to v5.x with `--reverse`, and automatic playlists with v4.x, are untested.
 * _Plex Media Server_ (PMS)
 * Python 3.10 or higher with packages:
     * [PlexAPI](https://pypi.org/project/PlexAPI/) v4.18.3 or newer
@@ -82,11 +82,11 @@ token = YOUR_PLEX_TOKEN
 Then run `python sync_ratings.py` in the same folder. Arguments on the command line take precedence. Keep `config.ini` private, because the token gives access to your Plex account.
 
 ### Playlists
-With `--sync playlists`, playlists in Plex are made identical to those in MediaMonkey, including the order.
+With `--sync playlists`, playlists in Plex are made identical to those in MediaMonkey, including the order. **Earlier versions only added tracks; now tracks are also removed from playlists in Plex.** Use `--dry` first to see which playlists would change.
 
 Automatic playlists are read from the media server (UPnP/DLNA) of MediaMonkey, because the database only contains their rules. MediaMonkey has to be running on this computer, with a media server enabled in _Tools > Options > Media Sharing_ that shares the playlists. Otherwise they are skipped with a warning, and those in Plex stay as they are. If an automatic playlist is in random order, only its tracks are made identical, not their order.
 
-Playlists with certain names are not synchronized by default: random selections, _Accessible Tracks_, and lists for maintaining the library, such as _MissingMood_ or _rate_. Use `--skip-playlists` followed by the names to choose others, or without a name to synchronize all. In `config.ini`, write `skip_playlists = [Name 1, Name 2]`.
+Three playlists that MediaMonkey creates itself are not synchronized by default: the random selections _Favorites - 1 Audio CD Worth (74 min)_ and _Favorites - 1 MP3 CD Worth (650 MB)_, and _Accessible Tracks_. Use `--skip-playlists` followed by names to skip those instead of the default ones, or without a name to synchronize all. In `config.ini`, write `skip_playlists = [Name 1, Name 2]`.
 
 * Tracks that you added to such a playlist in Plex only are removed from it. This applies to every Plex playlist with the same name as one in MediaMonkey.
 * Tracks that are not in Plex, or can not be matched with a track there, are left out with a warning. They are also removed from the playlist in Plex if they are in it.
@@ -132,6 +132,8 @@ These are a few ideas I have for features that would make sense:
 
 ## References
 [PlexAPI](https://pypi.org/project/PlexAPI/) simplifies talking to a _PMS_. 
+
+The structure of the code is described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 This project reads and writes MediaMonkey's SQLite database directly.
 The parts it uses are described in [docs/mediamonkey_schema.md](docs/mediamonkey_schema.md).

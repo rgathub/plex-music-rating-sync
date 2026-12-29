@@ -431,8 +431,8 @@ class ParseArgsTest(unittest.TestCase):
 		self.assertEqual(self.parse(config=line[1:]).include_unrated, 0.5)
 
 	def test_skipped_playlists_can_be_chosen(self):
-		self.assertIn('MissingMood', self.parse().skip_playlists)
-		self.assertIn('rate', self.parse().skip_playlists)
+		self.assertEqual(self.parse().skip_playlists, [
+			'Favorites - 1 Audio CD Worth (74 min)', 'Favorites - 1 MP3 CD Worth (650 MB)', 'Accessible Tracks'])
 		self.assertEqual(self.parse('--skip-playlists').skip_playlists, [])
 		self.assertEqual(self.parse(config='skip_playlists = [My List (1 hr), Radio]').skip_playlists, ['My List (1 hr)', 'Radio'])
 
