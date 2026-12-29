@@ -15,11 +15,11 @@ class FileIndex:
 		"""
 		:param tracks: iterable of (track, files), where files is a list of (path, size in bytes)
 		"""
-		self._tracks = []
+		self.tracks = []
 		self._by_size = defaultdict(set)
 		self._by_folder = defaultdict(set)
 		for position, (track, files) in enumerate(tracks):
-			self._tracks.append(track)
+			self.tracks.append(track)
 			for path, size in files:
 				if not path:
 					continue
@@ -48,4 +48,4 @@ class FileIndex:
 		found = same_size & same_folder if same_size and same_folder else same_size or same_folder
 		if len(found) != 1:
 			return None, False
-		return self._tracks[next(iter(found))], bool(same_size)
+		return self.tracks[next(iter(found))], bool(same_size)

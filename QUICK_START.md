@@ -98,7 +98,7 @@ cp config.ini.template config.ini
 Edit `config.ini`:
 ```ini
 server = YourPlexServerName
-user = your@email.com
+username = your@email.com
 player = MediaMonkey
 db_path = C:\Users\YourName\AppData\Roaming\MediaMonkey\MM.DB
 token = YOUR_PLEX_TOKEN
