@@ -7,7 +7,7 @@ Every user should be able to set his / her own ratings and collect his favorite 
 This project aims to provide a simple sync tool that synchronizes the track ratings and playlists with a specific PLEX user account and server.
 
 ## Features
-* synchronize: track ratings, playlists (not automatically generated)
+* synchronize: track ratings, playlists (including automatic ones)
 * supported local media players: [MediaMonkey](http://www.mediamonkey.com/)
 * dry run without applying any changes
 * finds the same track by its file (name, size and folder), or by its tags if the players do not share the files
@@ -38,7 +38,7 @@ The main file is `sync_ratings.py`.
 Usage description:
 *Note: default values of command line arguments can be provided by editing config.ini*
 ```
-usage: sync_ratings.py [-h] [--dry] [--reverse] [--include-unrated [STARS]] [--log LOG] [--passwd PASSWD] [--token TOKEN]
+usage: sync_ratings.py [-h] [--dry] [--reverse] [--skip-playlists [NAME ...]] [--include-unrated [STARS]] [--log LOG] [--passwd PASSWD] [--token TOKEN]
                        [--sync ITEM] [--player PLAYER] [--db-path DB_PATH] --server SERVER --username USERNAME
 
 Synchronizes ID3 music ratings with a Plex media-server
@@ -52,6 +52,8 @@ optional arguments:
   --dry                Does not apply any changes
   --reverse            Reverses ratings synchronization from Plex to local player 
   --sync               Selects which items to sync: one or more of: tracks, playlists [default is tracks]
+  --skip-playlists [NAME ...]
+                       Names of playlists that are not synchronized
   --include-unrated [STARS]
                        Also rates tracks in Plex that have no rating in either player, with this many stars [default is 0.5]
   --log LOG            Sets the logging level
@@ -67,6 +69,18 @@ The tool will automatically detect your MediaMonkey database location. If needed
 `./sync_ratings.py --server <server_name> --username <my@email.com|user_name> --db-path "C:\Users\YourName\AppData\Roaming\MediaMonkey\MM.DB"`
 
 Using the `--dry` flag in combination with `--log DEBUG` is recommended to see what changes will be made.
+
+### Playlists
+With `--sync playlists`, playlists in Plex are made identical to those in MediaMonkey, including the order.
+
+Automatic playlists are read from the media server (UPnP/DLNA) of MediaMonkey, because the database only contains their rules. MediaMonkey has to be running on this computer, with a media server enabled in _Tools > Options > Media Sharing_ that shares the playlists. Otherwise they are skipped with a warning, and those in Plex stay as they are. If an automatic playlist is in random order, only its tracks are made identical, not their order.
+
+Some automatic playlists are not synchronized by default: random selections, _Accessible Tracks_, and lists for maintaining the library, such as _MissingMood_ or _rate_. Use `--skip-playlists` followed by the names to choose others, or without a name to synchronize all. In `config.ini`, write `skip_playlists = [Name 1, Name 2]`.
+
+* Tracks that you added to such a playlist in Plex only are removed from it. This applies to every Plex playlist with the same name as one in MediaMonkey.
+* Tracks that are not in Plex are left out, with a warning.
+* If a playlist is empty in MediaMonkey, or deleted or renamed there, the one in Plex stays as it is.
+* If several playlists have the same name, only the first one with tracks is synchronized.
 
 ### Unrated tracks
 Tracks without a rating are skipped by default. With `--include-unrated`, those that have no rating in Plex either get half a star there, or the number of stars you specify, for example `--include-unrated 2`.

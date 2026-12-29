@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from MediaPlayer import MediaMonkey
+from src.media_server import MediaServerError
+from src.MediaPlayer import MediaMonkey
 
 # Column types, collation and the ParentPlaylist check are copied from real MM4/MM5 databases.
 SCHEMA = """
@@ -124,7 +125,7 @@ class UpdateRatingTest(MediaMonkeyTest):
 		other = sqlite3.connect(self.mm4)
 		self.addCleanup(other.close)
 		other.execute('BEGIN EXCLUSIVE')
-		with mock.patch('MediaPlayer.sqlite3.connect', lambda path: REAL_CONNECT(path, timeout=0)):
+		with mock.patch('src.MediaPlayer.sqlite3.connect', lambda path: REAL_CONNECT(path, timeout=0)):
 			self.player.update_rating(self.track, 0.8)
 		self.assertEqual(self.player.failed_updates, 1)
 
@@ -132,6 +133,80 @@ class UpdateRatingTest(MediaMonkeyTest):
 		self.track.ID = 999
 		self.player.update_rating(self.track, 0.8)
 		self.assertEqual(self.player.failed_updates, 1)
+
+
+class AutoPlaylistTest(MediaMonkeyTest):
+	def connect_with_server(self, answers, enabled=1):
+		"""The media server answers each playlist GUID with the given song IDs or error"""
+		create_database(self.mm5, track_numbers=('1', '2'))
+		conn = REAL_CONNECT(self.mm5)
+		conn.executescript("""
+			ALTER TABLE Playlists ADD COLUMN GUID TEXT;
+			ALTER TABLE Playlists ADD COLUMN QueryDataJSON TEXT;
+			CREATE TABLE MediaServers (ID INTEGER PRIMARY KEY, Port INTEGER, Enabled INTEGER);
+			DELETE FROM Playlists;
+		""")
+		conn.execute("INSERT INTO MediaServers VALUES (1, 10500, ?)", (enabled,))
+		for number, guid in enumerate(answers, 1):
+			conn.execute("INSERT INTO Playlists VALUES (?, ?, 0, 1, ?, ?)", (number, guid, guid, '{"sortOrders":[{"field":"title","ascending":true}]}'))
+		conn.commit()
+		conn.close()
+		self.asked = []
+
+		def read_playlist(guid):
+			self.asked.append(guid)
+			if isinstance(answers[guid], Exception):
+				raise answers[guid]
+			return answers[guid]
+		patcher = mock.patch('src.MediaPlayer.MediaServer')
+		self.server = patcher.start()
+		self.addCleanup(patcher.stop)
+		self.server.return_value.read_playlist = read_playlist
+		return self.connect()
+
+	def load(self, player):
+		"""Returns the song IDs of the playlists that could be read, by name"""
+		return {playlist.name: [track.ID for track in playlist.tracks] for playlist in player.load_auto_playlists(player.read_playlists())}
+
+	def test_reads_the_songs_from_the_media_server(self):
+		player = self.connect_with_server({'a': [2, 1], 'b': []})
+		self.assertEqual(self.load(player), {'a': [2, 1], 'b': []})
+		self.server.assert_called_once_with(10500)
+
+	def test_skips_a_playlist_that_can_not_be_read(self):
+		player = self.connect_with_server({'a': MediaServerError('refused'), 'b': [1]})
+		with self.assertLogs('PlexSync', 'WARNING') as logs:
+			self.assertEqual(self.load(player), {'b': [1]})
+		self.assertIn('a', logs.output[-1])
+
+	def test_skips_a_playlist_with_a_song_that_is_not_in_the_database(self):
+		player = self.connect_with_server({'a': [1, 99]})
+		with self.assertLogs('PlexSync', 'WARNING'):
+			self.assertEqual(self.load(player), {})
+
+	def test_stops_asking_when_mediamonkey_is_not_running(self):
+		player = self.connect_with_server({'a': ConnectionRefusedError(), 'b': [1]})
+		with self.assertLogs('PlexSync', 'WARNING') as logs:
+			self.assertEqual(self.load(player), {})
+		self.assertEqual(self.asked, ['a'])
+		self.assertIn('running', logs.output[-1])
+
+	def test_explains_that_sharing_is_switched_off(self):
+		player = self.connect_with_server({'a': [1]}, enabled=0)
+		with self.assertLogs('PlexSync', 'WARNING') as logs:
+			self.assertEqual(self.load(player), {})
+		self.assertIn('Media Sharing', logs.output[-1])
+
+	def test_recognizes_playlists_in_random_order(self):
+		player = self.connect_with_server({'sorted': [], 'random': [], 'partly': [], 'unsorted': []})
+		orders = {'random': '[{"field":"random"}]', 'partly': '[{"field":"last played"},{"field":"random"}]'}
+		conn = REAL_CONNECT(self.mm5)
+		for guid, order in orders.items():
+			conn.execute("UPDATE Playlists SET QueryDataJSON = ? WHERE GUID = ?", ('{"sortOrders":' + order + '}', guid))
+		conn.execute("UPDATE Playlists SET QueryDataJSON = '{}' WHERE GUID = 'unsorted'")
+		conn.commit()
+		conn.close()
+		self.assertEqual({p.name for p in player.read_playlists() if p.is_random}, {'random', 'partly'})
 
 
 if __name__ == '__main__':

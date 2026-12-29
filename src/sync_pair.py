@@ -5,11 +5,9 @@ import logging
 import re
 import unicodedata
 
-from plexapi.exceptions import PlexApiException
-
-from file_index import FileIndex
-from MediaPlayer import MediaPlayer
-from sync_items import AudioTag
+from .file_index import FileIndex
+from .MediaPlayer import MediaPlayer
+from .sync_items import AudioTag
 
 
 def similarity_ratio(a, b):
@@ -413,16 +411,18 @@ class PlaylistPair(SyncPair):
 	# TODO: finish implementing playlist sync for MediaMonkey -> Plexfo
 	destination = None
 
-	def __init__(self, source_player, destination_player, local_playlist, file_index: FileIndex = None):
+	def __init__(self, source_player, destination_player, local_playlist, file_index: FileIndex = None, matches: dict = None):
 		"""
 		:type source_player: MediaPlayer.MediaPlayer
 		:type destination_player: MediaPlayer.PlexPlayer
 		:type local_playlist: Playlist
+		:param matches: remote tracks found so far by local track ID, shared between playlists
 		"""
 		super(PlaylistPair, self).__init__(source_player, destination_player)
 		self.logger = logging.getLogger('PlexSync.TrackPair')
 		self.local = local_playlist
 		self.file_index = file_index
+		self.matches = {} if matches is None else matches
 
 	def match(self):
 		"""
@@ -437,31 +437,33 @@ class PlaylistPair(SyncPair):
 	def similarity(self, candidate):
 		raise NotImplementedError
 
+	def find_remote_track(self, track):
+		track_id = getattr(track, 'ID', None)
+		if track_id not in self.matches or track_id is None:
+			pair = TrackPair(self.source_player, self.destination_player, track, self.file_index)
+			pair.match()
+			self.matches[track_id] = pair.destination
+		return self.matches[track_id]
+
 	def sync(self):
 		"""
-		This sync routine is non-destructive and one-way. It will propagate local additions to the remote. Replicas
-		existing only on the remote will not be removed or propagated to the local replica.
-		:return: flag indicating success, False if a track could not be added
+		Makes the remote playlist identical to the local one, including the order unless it is random. This is one-way: tracks that only
+		exist in the remote playlist are removed from it.
+		:return: flag indicating success, False if the remote playlist is different afterwards
 		:rtype: bool
 		"""
 		self.logger.info('Synchronizing playlist {}'.format(self.local.name))
-		track_pairs = [TrackPair(self.source_player, self.destination_player, track, self.file_index) for track in self.local.tracks]
-		for pair in track_pairs:
-			pair.match()
+		remote_tracks = [track for track in map(self.find_remote_track, self.local.tracks) if track is not None]
+		if len(remote_tracks) < self.local.num_tracks:
+			self.logger.warning('{} of {} tracks of playlist {} were not found and are left out'.format(
+				self.local.num_tracks - len(remote_tracks), self.local.num_tracks, self.local.name))
 
-		if self.destination is None:  # create a new playlist with all tracks
-			remote_tracks = [pair.destination for pair in track_pairs if pair.destination is not None]
+		if not remote_tracks:
+			self.logger.warning('Leaving playlist {} unchanged, because there are no tracks to put in it'.format(self.local.name))
+			return True
+		if self.destination is None:
 			self.destination = self.destination_player.create_playlist(self.local.name, remote_tracks)
-		else:  # playlist already exists, check which items need to be updated
-			success = True
-			remote_tracks = self.destination.items()
-			for pair in track_pairs:
-				if pair.destination is not None and pair.destination not in remote_tracks:
-					try:
-						self.destination_player.update_playlist(self.destination, pair.destination, True)
-					except PlexApiException as e:
-						self.logger.error('Failed to add {} to playlist {}: {}'.format(pair.source, self.local.name, e))
-						success = False
-			return success
-
-		return True
+			if self.destination is None:  # dry run
+				return True
+		# A new playlist may not contain all tracks yet
+		return self.destination_player.update_playlist(self.destination, remote_tracks, keep_order=not self.local.is_random)

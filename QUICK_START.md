@@ -81,7 +81,7 @@ python sync_ratings.py --server "YourPlexServerName" --username "your@email.com"
 
 ### Step 5: Playlist Sync
 
-Sync playlists from MediaMonkey to Plex:
+Make playlists in Plex identical to those in MediaMonkey. Tracks that are only in the Plex playlist are removed from it:
 
 ```bash
 python sync_ratings.py --server "YourPlexServerName" --username "your@email.com" --token "YOUR_PLEX_TOKEN" --sync tracks playlists --log INFO

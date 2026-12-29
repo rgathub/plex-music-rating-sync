@@ -56,6 +56,17 @@
 
 ## Core Components
 
+`sync_ratings.py` in the main folder is the only file to run. The modules it uses are in the `src` package:
+
+| Module | Purpose |
+|---|---|
+| `MediaPlayer.py` | Access to MediaMonkey and Plex |
+| `media_server.py` | Reads automatic playlists from MediaMonkey's media server |
+| `sync_pair.py` | Matches and synchronizes tracks and playlists |
+| `file_index.py` | Finds tracks by their file |
+| `sync_items.py` | Track and playlist data |
+| `default_ratings.py` | Remembers ratings written by `--include-unrated` |
+
 ### 1. **Entry Point: `sync_ratings.py`**
 - Main executable script that orchestrates the entire synchronization process
 - Parses command-line arguments and configuration files
@@ -91,7 +102,7 @@ Located in [sync_ratings.py](sync_ratings.py)
 
 ---
 
-### 3. **Player Abstraction: `MediaPlayer.py`**
+### 3. **Player Abstraction: `src/MediaPlayer.py`**
 Defines the abstract interface and concrete implementations for media players.
 
 #### **Abstract Base Class: `MediaPlayer`**
@@ -131,7 +142,7 @@ Provides a unified interface for all media players with:
 
 ---
 
-### 4. **Synchronization Logic: `sync_pair.py`**
+### 4. **Synchronization Logic: `src/sync_pair.py`**
 
 #### **`SyncPair` (Abstract Base Class)**
 Defines the contract for pairing and synchronizing items between source and destination.
@@ -147,7 +158,7 @@ Represents the synchronization status:
 #### **`TrackPair` Class**
 Manages synchronization of individual tracks:
 
-**Matching by file (`file_index.py`):**
+**Matching by file (`src/file_index.py`):**
 The destination library is read once, and a track is matched to the one stored in the same file:
 1. The file name and size are the same
 2. The folder decides between several such files. If size and folder point to different files, tags are used instead
@@ -182,12 +193,12 @@ Only the end of the path is compared, so the players may see the files under dif
 #### **`PlaylistPair` Class**
 Manages playlist synchronization:
 - Matches playlists by name
-- Syncs track memberships
+- Makes tracks and their order identical to the source
 - Handles nested playlists (parent/child hierarchy)
 
 ---
 
-### 5. **Data Models: `sync_items.py`**
+### 5. **Data Models: `src/sync_items.py`**
 
 #### **`AudioTag` Class**
 Lightweight data structure representing track metadata:
@@ -202,7 +213,7 @@ Lightweight data structure representing track metadata:
 Represents a playlist:
 - Name (with parent hierarchy support)
 - Track list
-- Auto-playlist flag (filters out auto-generated playlists)
+- Auto-playlist flag (tracks are read from MediaMonkey's media server instead of the database)
 
 ---
 
@@ -254,13 +265,14 @@ Represents a playlist:
 ```
 1. Read Playlists from Source
    ↓
-2. Filter out auto-generated playlists
+2. Leave out skipped playlists, and read the tracks of
+   automatic ones from MediaMonkey's media server (src/media_server.py)
    ↓
 3. For each playlist:
    - Match playlist by name on destination
-   - Compare track memberships
+   - Compare tracks and their order
    - Create playlist on destination if needed
-   - Add/remove tracks to match source
+   - Add/remove/move tracks to match source
    ↓
 4. Apply changes (unless dry-run)
 ```

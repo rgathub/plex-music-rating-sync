@@ -2,10 +2,9 @@ import types
 import unittest
 from unittest import mock
 
-from plexapi.exceptions import Unauthorized
-from plexapi.playlist import Playlist
+from plexapi.exceptions import BadRequest, Unauthorized
 
-from MediaPlayer import PlexPlayer
+from src.MediaPlayer import PlexPlayer
 
 
 class PartialTrack:
@@ -29,9 +28,9 @@ class ConnectTest(unittest.TestCase):
 			tried.append(password or token)
 			raise Unauthorized('(401) unauthorized')
 
-		with mock.patch('MediaPlayer.MyPlexAccount', reject), \
-				mock.patch('MediaPlayer.time.sleep'), \
-				mock.patch('MediaPlayer.getpass.getpass', side_effect=list(prompted)), \
+		with mock.patch('src.MediaPlayer.MyPlexAccount', reject), \
+				mock.patch('src.MediaPlayer.time.sleep'), \
+				mock.patch('src.MediaPlayer.getpass.getpass', side_effect=list(prompted)), \
 				self.assertRaises(SystemExit) as exit_:
 			PlexPlayer().connect('server', 'user', **credentials)
 		self.assertEqual(exit_.exception.code, 1)
@@ -47,12 +46,125 @@ class ConnectTest(unittest.TestCase):
 		self.assertEqual(self.connect(token='t'), ['t'])
 
 
+class FakePlaylist:
+	"""Like a playlist of plexapi: changes are only visible after reload(), and Plex ignores a song that is in the playlist already"""
+	key = '/playlists/1'
+	title = 'List'
+
+	def __init__(self, songs, smart=False, playlist_type='audio', refused=''):
+		self.smart, self.playlistType, self.refused = smart, playlist_type, refused
+		self.requests = []
+		self.next_id = 1
+		self.entries = []
+		self._server = types.SimpleNamespace(query=self.query, _session=types.SimpleNamespace(delete='delete', put='put'))
+		for song in songs:
+			self.append(song)
+		self.reload()
+
+	def append(self, song):
+		if any(entry.key == song for entry in self.entries):
+			return
+		self.entries.append(types.SimpleNamespace(key=song, title=song, playlistItemID=self.next_id))
+		self.next_id += 1
+
+	def items(self):
+		return self.visible
+
+	def reload(self):
+		self.visible = list(self.entries)
+
+	def addItems(self, tracks):
+		if any(track.key in self.refused for track in tracks):
+			raise BadRequest('refused')
+		self.requests.append('add ' + ''.join(track.key for track in tracks))
+		for track in tracks:
+			self.append(track.key)
+
+	def query(self, path, method):
+		url, _, after = path.partition('?after=')
+		parts = url.removeprefix(self.key + '/items/').split('/')
+		entry = next(e for e in self.entries if e.playlistItemID == int(parts[0]))
+		self.requests.append(('move ' if parts[1:] else 'remove ') + entry.key)
+		assert (method, parts[1:]) in (('delete', []), ('put', ['move']))
+		self.entries.remove(entry)
+		if parts[1:]:
+			position = next(i for i, e in enumerate(self.entries) if e.playlistItemID == int(after)) + 1 if after else 0
+			self.entries.insert(position, entry)
+
+
 class UpdatePlaylistTest(unittest.TestCase):
-	def test_removes_a_track(self):
-		playlist = mock.create_autospec(Playlist, instance=True, title='List')
-		track = types.SimpleNamespace(title='Song', grandparentTitle='Artist', parentTitle='Album')
-		PlexPlayer().update_playlist(playlist, track, present=False)
-		playlist.removeItems.assert_called_once_with(track)
+	def update(self, before, wanted, dry_run=False, keep_order=True, **options):
+		self.playlist = FakePlaylist(before, **options)
+		player = PlexPlayer()
+		player.dry_run = dry_run
+		tracks = [types.SimpleNamespace(key=key, title=key, grandparentTitle='Artist', parentTitle='Album') for key in wanted]
+		self.result = player.update_playlist(self.playlist, tracks, keep_order=keep_order)
+		return ''.join(entry.key for entry in self.playlist.entries)
+
+	def test_makes_the_playlist_identical(self):
+		for before, wanted in (
+				('abc', 'abcd'), ('abc', 'ac'), ('abc', 'cba'), ('abc', 'xaybz'), ('abc', 'xyz'),
+				('ab', 'ca'), ('', 'ab')):
+			with self.subTest(before=before, wanted=wanted):
+				self.assertEqual(self.update(before, wanted), wanted)
+				self.assertTrue(self.result)
+
+	def test_a_repeated_song_is_only_wanted_once(self):
+		for keep_order in (True, False):
+			with self.subTest(keep_order=keep_order):
+				self.assertEqual(self.update('b', 'babcb', keep_order=keep_order), 'bac')
+				self.assertTrue(self.result)
+
+	def test_does_not_touch_an_identical_playlist(self):
+		self.update('abc', 'abc')
+		self.assertEqual(self.playlist.requests, [])
+
+	def test_moves_only_the_song_that_changed_its_place(self):
+		self.assertEqual(self.update('abcdef', 'bcdefa'), 'bcdefa')
+		self.assertEqual(self.playlist.requests, ['move a'])
+
+	def test_adds_before_removing_so_that_the_playlist_is_never_empty(self):
+		self.update('a', 'b')
+		self.assertEqual(self.playlist.requests, ['add b', 'remove a'])
+
+	def test_a_refused_song_does_not_prevent_the_other_changes(self):
+		with self.assertLogs('PlexSync', 'ERROR'):
+			self.assertEqual(self.update('ab', 'cxb', refused='x'), 'cb')
+		self.assertFalse(self.result)
+
+	def test_reports_when_the_playlist_is_still_different(self):
+		with mock.patch.object(FakePlaylist, 'query'), self.assertLogs('PlexSync', 'ERROR'):
+			self.update('ab', 'ba')
+		self.assertFalse(self.result)
+
+	def test_without_an_order_only_the_songs_are_made_identical(self):
+		self.assertEqual(self.update('abc', 'dcab', keep_order=False), 'abcd')
+		self.assertTrue(self.result)
+		self.assertEqual(self.update('abc', 'cb', keep_order=False), 'bc')
+		self.assertEqual(self.update('abc', 'cba', keep_order=False), 'abc')
+		self.assertEqual(self.playlist.requests, [])
+
+	def test_adds_many_songs_in_parts(self):
+		# Plex gets the tracks in the URL, whose length is limited
+		with mock.patch.object(PlexPlayer, 'playlist_batch_size', 2):
+			self.assertEqual(self.update('', 'abcde'), 'abcde')
+		self.assertEqual(self.playlist.requests, ['add ab', 'add cd', 'add e'])
+
+	def test_creates_a_long_playlist_with_the_first_part(self):
+		player = PlexPlayer()
+		player.plex_api_connection = mock.Mock()
+		with mock.patch.object(PlexPlayer, 'playlist_batch_size', 2):
+			player.create_playlist('List', ['a', 'b', 'c'])
+		player.plex_api_connection.createPlaylist.assert_called_once_with(title='List', items=['a', 'b'])
+
+	def test_dry_run_changes_nothing(self):
+		self.assertEqual(self.update('abc', 'xcb', dry_run=True), 'abc')
+		self.assertEqual(self.playlist.requests, [])
+
+	def test_refuses_playlists_that_are_not_plain_music_playlists(self):
+		for options in ({'smart': True}, {'playlist_type': 'video'}):
+			with self.subTest(**options), self.assertRaises(BadRequest):
+				self.update('ab', 'a', **options)
 
 
 class TrackFilesTest(unittest.TestCase):

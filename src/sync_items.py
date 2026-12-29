@@ -34,6 +34,8 @@ class Playlist(object):
 		self.name = parent_name + name
 		self.tracks: List[AudioTag] = []
 		self.is_auto_playlist = False
+		self.is_random = False  # whether the order has no meaning, because the player shuffles the tracks
+		self.guid = None
 
 	@property
 	def num_tracks(self):

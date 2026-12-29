@@ -9,15 +9,21 @@ import sys
 
 from plexapi.exceptions import PlexApiException
 
-from default_ratings import DefaultRatings
-from file_index import FileIndex
-from sync_pair import TrackPair, SyncState, PlaylistPair
-from MediaPlayer import MediaMonkey, MediaPlayer, PlexPlayer
+from src.default_ratings import DefaultRatings
+from src.file_index import FileIndex
+from src.sync_pair import TrackPair, SyncState, PlaylistPair
+from src.MediaPlayer import MediaMonkey, MediaPlayer, PlexPlayer
 
 
 class InfoFilter(logging.Filter):
 	def filter(self, rec):
 		return rec.levelno in (logging.DEBUG, logging.INFO)
+
+
+# Random selections that are different each time, the whole library, and lists for maintaining the library
+DEFAULT_SKIP_PLAYLISTS = [
+	'Favorites - 1 Audio CD Worth (74 min)', 'Favorites - 1 MP3 CD Worth (650 MB)', 'Accessible Tracks',
+	'MissingAlbum', 'MissingArtist', 'MissingMood', 'MissingTempo', 'UnknownYear', 'badArtist', 'rate']
 
 
 class PlexSync:
@@ -284,9 +290,22 @@ class PlexSync:
 		if self.options.reverse:
 			raise NotImplementedError
 		playlists = self.source_player.read_playlists()
-		playlist_pairs = [
-			PlaylistPair(self.source_player, self.destination_player, pl, self.file_index)
-			for pl in playlists if not pl.is_auto_playlist]
+		skipped_names = {name.casefold() for name in self.options.skip_playlists}
+		playlists = [playlist for playlist in playlists if playlist.name.casefold() not in skipped_names]
+		auto_playlists = [playlist for playlist in playlists if playlist.is_auto_playlist]
+		loaded = self.source_player.load_auto_playlists(auto_playlists) if auto_playlists else []
+		playlists = [playlist for playlist in playlists if not playlist.is_auto_playlist or playlist in loaded]
+
+		playlist_pairs, names, matches = [], set(), {}
+		for playlist in playlists:
+			# Playlists are found by name, regardless of the case. Another one would replace the tracks of the first.
+			if playlist.num_tracks > 0:
+				if playlist.name.casefold() in names:
+					self.logger.warning('Skipping playlist {} with {} tracks, because another one has the same name'.format(
+						playlist.name, playlist.num_tracks))
+					continue
+				names.add(playlist.name.casefold())
+			playlist_pairs.append(PlaylistPair(self.source_player, self.destination_player, playlist, self.file_index, matches))
 
 		if self.options.dry:
 			self.logger.info('Running a DRY RUN. No changes will be propagated!')
@@ -323,6 +342,7 @@ def parse_args():
 	parser.add_argument('--dry', action='store_true', help='Does not apply any changes')
 	parser.add_argument('--reverse', action='store_true', help='Syncs ratings from Plex to local player')
 	parser.add_argument('--sync', nargs='*', default=['tracks'], help='Selects which items to sync: one or more of [tracks, playlists]')
+	parser.add_argument('--skip-playlists', '--skip_playlists', nargs='*', default=DEFAULT_SKIP_PLAYLISTS, metavar='NAME', dest='skip_playlists', help='Names of playlists that are not synchronized. Default: random selections and lists for maintaining the library')
 	parser.add_argument('--include-unrated', '--include_unrated', nargs='?', const=0.5, type=star_rating, metavar='STARS', dest='include_unrated', help='Also rates tracks in Plex that have no rating in either player, with this many stars (0.5 if not specified)')
 	parser.add_argument('--log', default='info', help='Sets the logging level')
 	parser.add_argument('--passwd', type=str, help='The password for the plex user. NOT RECOMMENDED TO USE!')
