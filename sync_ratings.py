@@ -20,10 +20,9 @@ class InfoFilter(logging.Filter):
 		return rec.levelno in (logging.DEBUG, logging.INFO)
 
 
-# Random selections that are different each time, the whole library, and lists for maintaining the library
+# Playlists that MediaMonkey creates itself: random selections that are different each time, and the whole library
 DEFAULT_SKIP_PLAYLISTS = [
-	'Favorites - 1 Audio CD Worth (74 min)', 'Favorites - 1 MP3 CD Worth (650 MB)', 'Accessible Tracks',
-	'MissingAlbum', 'MissingArtist', 'MissingMood', 'MissingTempo', 'UnknownYear', 'badArtist', 'rate']
+	'Favorites - 1 Audio CD Worth (74 min)', 'Favorites - 1 MP3 CD Worth (650 MB)', 'Accessible Tracks']
 
 
 class PlexSync:
@@ -86,6 +85,10 @@ class PlexSync:
 		ch_err.setFormatter(formatter_explicit)
 		ch_err.setLevel(logging.WARNING)
 		self.logger.addHandler(ch_err)
+
+		# Names of tracks can contain characters that the output does not support, for example if it is redirected to a file
+		if hasattr(sys.stdout, 'reconfigure'):
+			sys.stdout.reconfigure(errors='backslashreplace')
 
 		# Set up the verbose info / debug command line logger
 		ch_std = logging.StreamHandler(stream=sys.stdout)
@@ -347,7 +350,7 @@ def parse_args():
 	parser.add_argument('--dry', action='store_true', help='Does not apply any changes')
 	parser.add_argument('--reverse', action='store_true', help='Syncs ratings from Plex to local player')
 	parser.add_argument('--sync', nargs='*', default=['tracks'], help='Selects which items to sync: one or more of [tracks, playlists]')
-	parser.add_argument('--skip-playlists', '--skip_playlists', nargs='*', default=DEFAULT_SKIP_PLAYLISTS, metavar='NAME', dest='skip_playlists', help='Names of playlists that are not synchronized. Default: random selections and lists for maintaining the library')
+	parser.add_argument('--skip-playlists', '--skip_playlists', nargs='*', default=DEFAULT_SKIP_PLAYLISTS, metavar='NAME', dest='skip_playlists', help='Names of playlists that are not synchronized. Default: the random selections of MediaMonkey and Accessible Tracks')
 	parser.add_argument('--include-unrated', '--include_unrated', nargs='?', const=0.5, type=star_rating, metavar='STARS', dest='include_unrated', help='Also rates tracks in Plex that have no rating in either player, with this many stars (0.5 if not specified)')
 	parser.add_argument('--log', default='info', help='Sets the logging level')
 	parser.add_argument('--passwd', type=str, help='The password for the plex user. NOT RECOMMENDED TO USE!')
