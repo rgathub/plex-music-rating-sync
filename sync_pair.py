@@ -5,6 +5,8 @@ import logging
 import re
 import unicodedata
 
+from plexapi.exceptions import PlexApiException
+
 from file_index import FileIndex
 from MediaPlayer import MediaPlayer
 from sync_items import AudioTag
@@ -361,13 +363,14 @@ class TrackPair(SyncPair):
 						raise Exception('Ratings below 0 not allowed')
 					elif new_rating > 1:
 						raise Exception('Ratings above 10 not allowed')
-					self.destination_player.update_rating(self.destination, new_rating)
-					self.source_player.update_rating(self.source, new_rating)
-					return True
 				except Exception as e:
 					print('Error:', e)
 					print('Rating {} is not a valid rating, please choose an integer between 0 and 10'.format(new_rating))
 					choose = True
+				else:
+					self.destination_player.update_rating(self.destination, new_rating)
+					self.source_player.update_rating(self.source, new_rating)
+					return True
 			elif choice == '4':
 				return True
 			elif choice == '5':
@@ -438,7 +441,7 @@ class PlaylistPair(SyncPair):
 		"""
 		This sync routine is non-destructive and one-way. It will propagate local additions to the remote. Replicas
 		existing only on the remote will not be removed or propagated to the local replica.
-		:return: flag indicating success
+		:return: flag indicating success, False if a track could not be added
 		:rtype: bool
 		"""
 		self.logger.info('Synchronizing playlist {}'.format(self.local.name))
@@ -450,9 +453,15 @@ class PlaylistPair(SyncPair):
 			remote_tracks = [pair.destination for pair in track_pairs if pair.destination is not None]
 			self.destination = self.destination_player.create_playlist(self.local.name, remote_tracks)
 		else:  # playlist already exists, check which items need to be updated
+			success = True
 			remote_tracks = self.destination.items()
 			for pair in track_pairs:
 				if pair.destination is not None and pair.destination not in remote_tracks:
-					self.destination_player.update_playlist(self.destination, pair.destination, True)
+					try:
+						self.destination_player.update_playlist(self.destination, pair.destination, True)
+					except PlexApiException as e:
+						self.logger.error('Failed to add {} to playlist {}: {}'.format(pair.source, self.local.name, e))
+						success = False
+			return success
 
 		return True

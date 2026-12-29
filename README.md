@@ -72,7 +72,7 @@ Using the `--dry` flag in combination with `--log DEBUG` is recommended to see w
 Tracks without a rating are skipped by default. With `--include-unrated`, those that have no rating in Plex either get half a star there, or the number of stars you specify, for example `--include-unrated 2`.
 Existing ratings are never changed by this option, and MediaMonkey is not changed. A track you rated with zero stars in MediaMonkey counts as rated and is skipped.
 
-**Note:** Plex can not tell these ratings from your own, so the tool remembers them in `default_ratings.json` in the folder you run it from. A later sync with `--reverse` skips them, unless you changed the rating in Plex. Keep this file, otherwise they are copied to MediaMonkey. If you rate the track in MediaMonkey afterwards, it is reported as a conflict.
+**Note:** Plex can not tell these ratings from your own, so the tool remembers them in `default_ratings.json` in the folder you run it from. A later sync with `--reverse` skips them, unless you changed the rating in Plex. Keep this file, otherwise they are copied to MediaMonkey. That also happens to ratings added by versions that did not have this file yet. If you rate the track in MediaMonkey afterwards, it is reported as a conflict.
 
 ## Current issues
 * the [PlexAPI](https://pypi.org/project/PlexAPI/) seems to be only working for the administrator of the PMS.

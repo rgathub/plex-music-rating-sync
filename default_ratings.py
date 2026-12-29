@@ -15,7 +15,7 @@ class DefaultRatings:
 		:param server: name of the Plex server, because track keys are only unique within a server
 		"""
 		self.path = path
-		self.server = server
+		self.server = server.casefold()
 		self._ratings = None  # of this server, read on first use
 
 	def _read(self):

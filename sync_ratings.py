@@ -43,6 +43,7 @@ class PlexSync:
 			self.destination_player = PlexPlayer()
 		self.source_player.dry_run = self.destination_player.dry_run = self.options.dry
 		self._file_index = None
+		self.failed_playlists = 0  # number of playlists that could not be synchronized completely
 		self.default_ratings = DefaultRatings('default_ratings.json', self.options.server)
 
 	def get_player(self):
@@ -139,6 +140,9 @@ class PlexSync:
 		failed_updates = self.source_player.failed_updates + self.destination_player.failed_updates
 		if failed_updates > 0:
 			self.logger.error('{} ratings could not be written, see the errors above'.format(failed_updates))
+		if self.failed_playlists > 0:
+			self.logger.error('{} playlists could not be synchronized completely, see the errors above'.format(self.failed_playlists))
+		if failed_updates > 0 or self.failed_playlists > 0:
 			sys.exit(1)
 
 	@property
@@ -172,12 +176,11 @@ class PlexSync:
 	def write_ratings(self, pairs, write):
 		"""
 		Writes the rating of each pair. Failures are only counted, so that they do not prevent others from being written.
-		:param write: function that writes the rating of a pair, and returns False to skip the remaining ones
+		:param write: function that writes the rating of a pair
 		"""
 		for position, pair in enumerate(pairs):
 			try:
-				if write(pair) is False:
-					break
+				write(pair)
 			except PlexApiException as e:
 				self.logger.error('Failed to rate {}: {}'.format(pair.source, e))
 				self.destination_player.failed_updates += 1
@@ -189,16 +192,12 @@ class PlexSync:
 	def rate_unrated_tracks(self, pairs):
 		self.logger.info('Rating {} unrated tracks with {} stars'.format(len(pairs), self.options.include_unrated))
 		rating = self.options.include_unrated / 5
-		written = {}
-
-		def write(pair):
-			self.destination_player.update_rating(pair.destination, rating)
-			if not self.options.dry:
-				written[pair.destination.key] = rating
-		try:
-			self.write_ratings(pairs, write)
-		finally:
-			self.default_ratings.add(written)
+		if pairs and not self.options.dry:
+			# Remember them first: if writing is interrupted, a rating that was not remembered would look like a real one.
+			# Plex shares the rating between copies of a recording, which have the same guid.
+			guids = {pair.destination.guid for pair in pairs}
+			self.default_ratings.add({track.key: rating for track in self.file_index.tracks if track.guid in guids})
+		self.write_ratings(pairs, lambda pair: self.destination_player.update_rating(pair.destination, rating))
 
 	def without_default_ratings(self, tracks):
 		"""Leaves out Plex tracks that were only rated because of --include-unrated"""
@@ -265,7 +264,12 @@ class PlexSync:
 							)
 					self.write_ratings(pairs_conflicting, lambda pair: pair.sync(force=True))
 				elif choice == '3':
-					self.write_ratings(pairs_conflicting, lambda pair: pair.resolve_conflict())
+					canceled = False
+
+					def resolve(pair):
+						nonlocal canceled
+						canceled = canceled or not pair.resolve_conflict()
+					self.write_ratings(pairs_conflicting, resolve)
 				elif choice == '4':
 					for pair in pairs_conflicting:
 						print('Conflict: {} (Source - {}: {} | Destination - {}: {})'.format(
@@ -287,13 +291,20 @@ class PlexSync:
 		if self.options.dry:
 			self.logger.info('Running a DRY RUN. No changes will be propagated!')
 
-		self.logger.info('Matching local playlists with remote player')
-		for pair in playlist_pairs:
-			pair.match()
-
-		self.logger.info('Synchronizing {} matching playlists'.format(len(playlist_pairs)))
-		for pair in playlist_pairs:
-			pair.sync()
+		self.logger.info('Synchronizing {} playlists'.format(len(playlist_pairs)))
+		for position, pair in enumerate(playlist_pairs):
+			try:
+				# If the lookup fails, the playlist must not be synchronized, because it would be created a second time
+				pair.match()
+				if not pair.sync():
+					self.failed_playlists += 1
+			except PlexApiException as e:
+				self.logger.error('Failed to synchronize playlist {}: {}'.format(pair.local.name, e))
+				self.failed_playlists += 1
+			except OSError as e:  # includes all connection errors; do not wait for a timeout for every playlist
+				self.logger.error('Failed to synchronize playlist {}, skipping the remaining playlists: {}'.format(pair.local.name, e))
+				self.failed_playlists += len(playlist_pairs) - position
+				break
 
 
 def star_rating(value):
