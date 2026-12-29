@@ -1,4 +1,5 @@
 from html import escape
+from http.client import HTTPException
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
@@ -36,8 +37,8 @@ class MediaServer:
 			raise MediaServerError(str(e)) from e
 		except URLError as e:
 			raise ConnectionError(str(e.reason)) from e
-		except ElementTree.ParseError as e:
-			raise MediaServerError('invalid answer: {}'.format(e)) from e
+		except (HTTPException, ElementTree.ParseError) as e:  # for example if the answer breaks off
+			raise MediaServerError('invalid answer: {!r}'.format(e)) from e
 
 	@staticmethod
 	def _text(element, name):
@@ -52,7 +53,7 @@ class MediaServer:
 
 	def _browse(self, object_id, start):
 		"""
-		:return: (IDs of the items from this position on, total number of items)
+		:return: (IDs of the children from this position on, None for those that are not songs; total number of children)
 		"""
 		body = (
 			'<?xml version="1.0" encoding="utf-8"?>'
@@ -64,7 +65,7 @@ class MediaServer:
 			'Content-Type': 'text/xml; charset="utf-8"', 'SOAPAction': '"{}#Browse"'.format(self.service)}))
 		try:
 			result = ElementTree.fromstring(self._text(answer, 'Result'))
-			return [item.get('id') for item in result if item.tag.split('}')[-1] == 'item'], int(self._text(answer, 'TotalMatches'))
+			return [child.get('id', '') if child.tag.split('}')[-1] == 'item' else None for child in result], int(self._text(answer, 'TotalMatches'))
 		except (TypeError, ValueError, ElementTree.ParseError) as e:
 			raise MediaServerError('invalid answer: {}'.format(e)) from e
 
@@ -75,15 +76,18 @@ class MediaServer:
 		"""
 		if self.control_url is None:
 			self.control_url = self._find_control_url()
-		songs = []
+		songs, position = [], 0
 		while True:
-			items, total = self._browse('0\\Playlists\\' + guid, len(songs))
-			for item in items:
-				song = re.search(r'ItemID=(\d+)', item or '')
+			children, total = self._browse('0\\Playlists\\' + guid, position)
+			position += len(children)
+			for item in children:
+				if item is None:  # a child playlist
+					continue
+				song = re.search(r'ItemID=(\d+)', item)
 				if song is None:
 					raise MediaServerError('unknown item {}'.format(item))
 				songs.append(int(song.group(1)))
-			if len(songs) >= total:
+			if position >= total:
 				return songs
-			if not items:
-				raise MediaServerError('only {} of {} songs were received'.format(len(songs), total))
+			if not children:
+				raise MediaServerError('only {} of {} songs were received'.format(position, total))

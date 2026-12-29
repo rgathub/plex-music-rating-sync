@@ -75,10 +75,10 @@ With `--sync playlists`, playlists in Plex are made identical to those in MediaM
 
 Automatic playlists are read from the media server (UPnP/DLNA) of MediaMonkey, because the database only contains their rules. MediaMonkey has to be running on this computer, with a media server enabled in _Tools > Options > Media Sharing_ that shares the playlists. Otherwise they are skipped with a warning, and those in Plex stay as they are. If an automatic playlist is in random order, only its tracks are made identical, not their order.
 
-Some automatic playlists are not synchronized by default: random selections, _Accessible Tracks_, and lists for maintaining the library, such as _MissingMood_ or _rate_. Use `--skip-playlists` followed by the names to choose others, or without a name to synchronize all. In `config.ini`, write `skip_playlists = [Name 1, Name 2]`.
+Playlists with certain names are not synchronized by default: random selections, _Accessible Tracks_, and lists for maintaining the library, such as _MissingMood_ or _rate_. Use `--skip-playlists` followed by the names to choose others, or without a name to synchronize all. In `config.ini`, write `skip_playlists = [Name 1, Name 2]`.
 
 * Tracks that you added to such a playlist in Plex only are removed from it. This applies to every Plex playlist with the same name as one in MediaMonkey.
-* Tracks that are not in Plex are left out, with a warning.
+* Tracks that are not in Plex, or can not be matched with a track there, are left out with a warning. They are also removed from the playlist in Plex if they are in it.
 * If a playlist is empty in MediaMonkey, or deleted or renamed there, the one in Plex stays as it is.
 * If several playlists have the same name, only the first one with tracks is synchronized.
 

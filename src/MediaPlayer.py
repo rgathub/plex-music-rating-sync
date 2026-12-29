@@ -293,10 +293,12 @@ class MediaMonkey(MediaPlayer):
 	@staticmethod
 	def _is_random(row):
 		"""Whether the rules of an automatic playlist shuffle the tracks, at least those that are equal otherwise"""
+		columns = row.keys()
 		try:
-			rules = json.loads(row['QueryDataJSON'])
-			return any(order['field'] == 'random' for order in rules.get('sortOrders', []))
-		except (IndexError, KeyError, TypeError, ValueError):
+			if 'QueryDataJSON' in columns and row['QueryDataJSON']:
+				return any(order['field'] == 'random' for order in json.loads(row['QueryDataJSON']).get('sortOrders', []))
+			return '%RANDOM%' in row['QueryData']  # version 4
+		except (AttributeError, IndexError, KeyError, TypeError, ValueError):
 			return True  # not known, so do not rely on the order
 
 	def _find_media_server(self) -> Optional[MediaServer]:
@@ -320,6 +322,9 @@ class MediaMonkey(MediaPlayer):
 		tracks = {track.ID: track for track in self.read_all_tracks()}
 		loaded = []
 		for position, playlist in enumerate(playlists):
+			if not playlist.guid:
+				self.logger.warning('Skipping automatic playlist {}: it has no GUID in the database'.format(playlist.name))
+				continue
 			try:
 				playlist.tracks = [tracks[song_id] for song_id in server.read_playlist(playlist.guid)]
 				loaded.append(playlist)
@@ -692,6 +697,10 @@ class PlexPlayer(MediaPlayer):
 		# Add before removing, so that an interruption does not leave an empty playlist
 		for start in range(0, len(missing), self.playlist_batch_size):
 			self._add_to_playlist(playlist, missing[start:start + self.playlist_batch_size])
+		playlist.reload()
+		if not any(entry.key in wanted for entry in playlist.items()):
+			self.logger.error('Leaving playlist {} as it is, because none of the tracks could be added'.format(playlist.title))
+			return False
 		for entry in surplus:
 			self._edit_playlist_entry(playlist, entry, remove=True)
 		playlist.reload()

@@ -9,6 +9,7 @@ from unittest import mock
 from plexapi.exceptions import BadRequest
 
 from src.default_ratings import DefaultRatings
+from src.MediaPlayer import MediaMonkey
 from src.sync_items import AudioTag, Playlist
 from sync_ratings import PlexSync, parse_args
 
@@ -108,7 +109,7 @@ class SyncTest(unittest.TestCase):
 		self.assertIn('2 playlists', self.sync_playlists_with_failure(create_playlist=ConnectionError('timeout')))
 		self.assertEqual(self.player.create_playlist.call_count, 1)
 
-	def sync_existing_playlists(self, *playlists):
+	def sync_existing_playlists(self, *playlists, auto=()):
 		"""
 		Syncs (name, songs) while Plex has a playlist for each name. The song x is not in Plex.
 		:return: the (name, songs) that were written
@@ -118,6 +119,7 @@ class SyncTest(unittest.TestCase):
 		for name, songs in playlists:
 			local.append(Playlist(name))
 			local[-1].tracks = [AudioTag(title=song) for song in songs]
+			local[-1].is_auto_playlist = name in auto
 		written = []
 		agent.source_player.read_playlists = lambda: local
 		agent.destination_player.read_all_tracks = lambda: []
@@ -128,8 +130,14 @@ class SyncTest(unittest.TestCase):
 			pair.destination = None if pair.source.title == 'x' else pair.source.title
 		with mock.patch('src.sync_pair.TrackPair.match', match), self.assertLogs('PlexSync', 'INFO') as logs:
 			agent.sync()
+		self.logs = logs.output
 		self.warnings = [line for line in logs.output if line.startswith('WARNING')]
 		return written
+
+	def test_does_not_overwrite_an_automatic_playlist_that_could_not_be_read(self):
+		with mock.patch.object(MediaMonkey, 'load_auto_playlists', return_value=[]):
+			self.assertEqual(self.sync_existing_playlists(('Chill', 'a'), ('chill', 'b'), ('Other', 'c'), auto=['Chill']), [('Other', 'c')])
+		self.assertIn('same name', self.warnings[0])
 
 	def test_an_existing_playlist_gets_all_songs_in_order(self):
 		self.assertEqual(self.sync_existing_playlists(('A', 'cab')), [('A', 'cab')])
@@ -150,6 +158,7 @@ class SyncTest(unittest.TestCase):
 
 	def test_skipped_playlists_are_not_synchronized(self):
 		self.assertEqual(self.sync_existing_playlists(('skipped', 'a'), ('B', 'b')), [('B', 'b')])
+		self.assertTrue(any('skipped' in line for line in self.logs))
 
 	def test_a_new_playlist_is_completed_after_creating_it(self):
 		agent = self.create_with_one_track(['playlists'])

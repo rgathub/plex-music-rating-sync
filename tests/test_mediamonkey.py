@@ -184,6 +184,26 @@ class AutoPlaylistTest(MediaMonkeyTest):
 		with self.assertLogs('PlexSync', 'WARNING'):
 			self.assertEqual(self.load(player), {})
 
+	def test_skips_a_playlist_without_a_guid(self):
+		player = self.connect_with_server({'a': [1], 'b': [2]})
+		playlists = player.read_playlists()
+		playlists[0].guid = None
+		with self.assertLogs('PlexSync', 'WARNING'):
+			self.assertEqual([p.name for p in player.load_auto_playlists(playlists)], ['b'])
+		self.assertEqual(self.asked, ['b'])
+
+	def test_recognizes_random_order_in_databases_of_version_4(self):
+		create_database(self.mm4)
+		conn = REAL_CONNECT(self.mm4)
+		conn.executescript("""
+			ALTER TABLE Playlists ADD COLUMN QueryData TEXT;
+			UPDATE Playlists SET ParentPlaylist = 0, IsAutoPlaylist = 1;
+			UPDATE Playlists SET QueryData = '[AdvSO1]' || char(10) || 'Order=%RANDOM%' WHERE IDPlaylist = 1;
+			UPDATE Playlists SET QueryData = '[AdvSO1]' || char(10) || 'Order=Songs.SongTitle' WHERE IDPlaylist = 2;
+		""")
+		conn.close()
+		self.assertEqual({p.name for p in self.connect().read_playlists() if p.is_random}, {'rock', 'Live'})  # Live has no rules
+
 	def test_stops_asking_when_mediamonkey_is_not_running(self):
 		player = self.connect_with_server({'a': ConnectionRefusedError(), 'b': [1]})
 		with self.assertLogs('PlexSync', 'WARNING') as logs:

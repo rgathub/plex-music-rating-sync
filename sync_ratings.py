@@ -291,12 +291,17 @@ class PlexSync:
 			raise NotImplementedError
 		playlists = self.source_player.read_playlists()
 		skipped_names = {name.casefold() for name in self.options.skip_playlists}
+		skipped = [playlist.name for playlist in playlists if playlist.name.casefold() in skipped_names]
+		if skipped:
+			self.logger.info('Skipping these playlists, see --skip-playlists: {}'.format(', '.join(skipped)))
 		playlists = [playlist for playlist in playlists if playlist.name.casefold() not in skipped_names]
 		auto_playlists = [playlist for playlist in playlists if playlist.is_auto_playlist]
 		loaded = self.source_player.load_auto_playlists(auto_playlists) if auto_playlists else []
 		playlists = [playlist for playlist in playlists if not playlist.is_auto_playlist or playlist in loaded]
 
-		playlist_pairs, names, matches = [], set(), {}
+		playlist_pairs, matches = [], {}
+		# The names of automatic playlists that could not be read are taken as well, so that another one does not replace them
+		names = {playlist.name.casefold() for playlist in auto_playlists if playlist not in loaded}
 		for playlist in playlists:
 			# Playlists are found by name, regardless of the case. Another one would replace the tracks of the first.
 			if playlist.num_tracks > 0:

@@ -132,6 +132,11 @@ class UpdatePlaylistTest(unittest.TestCase):
 			self.assertEqual(self.update('ab', 'cxb', refused='x'), 'cb')
 		self.assertFalse(self.result)
 
+	def test_removes_nothing_if_no_wanted_song_could_be_added(self):
+		with self.assertLogs('PlexSync', 'ERROR'):
+			self.assertEqual(self.update('ab', 'x', refused='x'), 'ab')
+		self.assertFalse(self.result)
+
 	def test_reports_when_the_playlist_is_still_different(self):
 		with mock.patch.object(FakePlaylist, 'query'), self.assertLogs('PlexSync', 'ERROR'):
 			self.update('ab', 'ba')
