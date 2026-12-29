@@ -105,3 +105,4 @@ ENV/
 .vscode/
 config.ini
 .pickle
+default_ratings.json

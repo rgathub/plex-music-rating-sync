@@ -8,6 +8,7 @@ from unittest import mock
 
 from plexapi.exceptions import BadRequest
 
+from default_ratings import DefaultRatings
 from sync_items import AudioTag, Playlist
 from sync_ratings import PlexSync, parse_args
 
@@ -19,6 +20,9 @@ class SyncTest(unittest.TestCase):
 			server='server', username='user', passwd=None, token='token', db_path=None, include_unrated=include_unrated)
 		with mock.patch.object(PlexSync, 'setup_logging'):
 			agent = PlexSync(options)
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		agent.default_ratings.path = os.path.join(folder.name, 'default_ratings.json')
 		agent.source_player.connect = agent.destination_player.connect = mock.Mock()
 		return agent
 
@@ -86,7 +90,7 @@ class SyncTest(unittest.TestCase):
 			sources.append(source)
 			part = types.SimpleNamespace(file='/m/{}.mp3'.format(number), size=10)
 			destinations.append(types.SimpleNamespace(
-				title='Song', grandparentTitle='Artist', parentTitle='Album', userRating=plex_rating,
+				title='Song', grandparentTitle='Artist', parentTitle='Album', userRating=plex_rating, key=str(number),
 				media=[types.SimpleNamespace(parts=[part])],
 				edit=lambda number=number, **values: self.edits.append((number, values['userRating.value']))))
 		agent.source_player.search_tracks = lambda key, value: [s for s in sources if s.rating > 0] if key == 'rating' else []
@@ -145,6 +149,74 @@ class SyncTest(unittest.TestCase):
 		agent.options.dry = agent.destination_player.dry_run = True
 		agent.sync()
 		self.assertEqual(self.edits, [])
+		self.assertFalse(agent.default_ratings.includes('0', 0.1))
+
+	def sync_ratings_with_failure(self, error, *ratings, answers=()):
+		"""The first track can not be written"""
+		agent = self.create_with_tracks(*ratings)
+		self.destinations[0].edit = mock.Mock(side_effect=error)
+		with self.assertLogs('PlexSync', 'ERROR') as logs, self.assertRaises(SystemExit) as exit_, \
+				mock.patch('builtins.input', side_effect=list(answers)), contextlib.redirect_stdout(io.StringIO()):
+			agent.sync()
+		self.assertEqual(exit_.exception.code, 1)
+		return logs.output[-1]
+
+	def test_continues_when_a_rating_is_refused(self):
+		self.assertIn('1 ratings', self.sync_ratings_with_failure(BadRequest('refused'), (0.4, None), (0.6, None)))
+		self.assertEqual(self.edits, [(1, 6)])
+
+	def test_skips_the_remaining_ratings_when_the_connection_fails(self):
+		self.assertIn('2 ratings', self.sync_ratings_with_failure(ConnectionError('timeout'), (0.4, None), (0.6, None)))
+		self.assertEqual(self.edits, [])
+
+	def test_continues_when_the_rating_of_a_conflict_is_refused(self):
+		self.assertIn('1 ratings', self.sync_ratings_with_failure(BadRequest('refused'), (0.4, 2.0), (0.6, 2.0), answers=['1']))
+		self.assertEqual(self.edits, [(1, 6)])
+
+	def test_continues_when_the_rating_of_a_single_conflict_is_refused(self):
+		self.assertIn('1 ratings', self.sync_ratings_with_failure(BadRequest('refused'), (0.4, 2.0), (0.6, 2.0), answers=['3', '1', '1']))
+		self.assertEqual(self.edits, [(1, 6)])
+
+	def reverse_sync(self, defaults, *ratings):
+		"""Syncs tracks with the Plex keys 0, 1, ... and these ratings. Returns the titles of the tracks it tried to match."""
+		agent = self.create(['tracks'], reverse=True)
+		agent.default_ratings.add(defaults)
+		tracks = []
+		for number, rating in enumerate(ratings):
+			track = AudioTag(title='Song {}'.format(number))
+			track.ID, track.rating = str(number), rating
+			tracks.append(track)
+		agent.source_player.search_tracks = lambda key, value: tracks
+		agent.destination_player.read_all_tracks = lambda: []
+		searched = []
+		agent.destination_player.search_tracks = lambda key, value: searched.append(value) or []
+		with self.assertLogs('PlexSync', 'INFO') as logs:
+			agent.sync()
+		self.logs = logs.output
+		return searched
+
+	def test_reverse_skips_ratings_that_were_only_defaults(self):
+		self.assertEqual(self.reverse_sync({'0': 0.1}, 0.1, 0.1), ['Song 1'])
+		self.assertTrue(any('Skipping 1 ' in line for line in self.logs))
+
+	def test_reverse_copies_a_default_that_was_changed_in_plex(self):
+		self.assertEqual(self.reverse_sync({'0': 0.1}, 0.8), ['Song 0'])
+
+	def test_remembers_default_ratings_but_not_real_or_failed_ones(self):
+		agent = self.create_with_tracks((0, None), (0, None), (0.1, None), include_unrated=0.5)
+		self.destinations[0].edit = mock.Mock(side_effect=BadRequest('refused'))
+		with self.assertLogs('PlexSync', 'ERROR'), self.assertRaises(SystemExit):
+			agent.sync()
+		saved = DefaultRatings(agent.default_ratings.path, 'server')
+		self.assertEqual([saved.includes(key, 0.1) for key in '012'], [False, True, False])
+
+	def test_default_ratings_belong_to_one_server(self):
+		agent = self.create(['tracks'])
+		agent.default_ratings.add({'0': 0.1})
+		other = DefaultRatings(agent.default_ratings.path, 'other')
+		self.assertFalse(other.includes('0', 0.1))
+		other.add({'1': 0.1})
+		self.assertTrue(DefaultRatings(agent.default_ratings.path, 'server').includes('0', 0.1))
 
 	def test_warns_that_unrated_tracks_are_ignored_in_reverse(self):
 		agent = self.create(['tracks'], reverse=True, include_unrated=0.5)

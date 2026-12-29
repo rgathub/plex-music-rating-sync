@@ -9,6 +9,7 @@ import sys
 
 from plexapi.exceptions import PlexApiException
 
+from default_ratings import DefaultRatings
 from file_index import FileIndex
 from sync_pair import TrackPair, SyncState, PlaylistPair
 from MediaPlayer import MediaMonkey, MediaPlayer, PlexPlayer
@@ -42,6 +43,7 @@ class PlexSync:
 			self.destination_player = PlexPlayer()
 		self.source_player.dry_run = self.destination_player.dry_run = self.options.dry
 		self._file_index = None
+		self.default_ratings = DefaultRatings('default_ratings.json', self.options.server)
 
 	def get_player(self):
 		"""
@@ -167,22 +169,48 @@ class PlexSync:
 			len(matched), len(pairs), len(unrated), self.destination_player.name()))
 		return list(unrated.values())
 
-	def rate_unrated_tracks(self, pairs):
-		"""Failures are only counted, so that they do not prevent the real ratings from being written afterwards"""
-		self.logger.info('Rating {} unrated tracks with {} stars'.format(len(pairs), self.options.include_unrated))
+	def write_ratings(self, pairs, write):
+		"""
+		Writes the rating of each pair. Failures are only counted, so that they do not prevent others from being written.
+		:param write: function that writes the rating of a pair, and returns False to skip the remaining ones
+		"""
 		for position, pair in enumerate(pairs):
 			try:
-				self.destination_player.update_rating(pair.destination, self.options.include_unrated / 5)
+				if write(pair) is False:
+					break
 			except PlexApiException as e:
 				self.logger.error('Failed to rate {}: {}'.format(pair.source, e))
 				self.destination_player.failed_updates += 1
 			except OSError as e:  # includes all connection errors; do not wait for a timeout for every track
-				self.logger.error('Failed to rate {}, skipping the remaining unrated tracks: {}'.format(pair.source, e))
+				self.logger.error('Failed to rate {}, skipping the remaining tracks of this step: {}'.format(pair.source, e))
 				self.destination_player.failed_updates += len(pairs) - position
 				break
 
+	def rate_unrated_tracks(self, pairs):
+		self.logger.info('Rating {} unrated tracks with {} stars'.format(len(pairs), self.options.include_unrated))
+		rating = self.options.include_unrated / 5
+		written = {}
+
+		def write(pair):
+			self.destination_player.update_rating(pair.destination, rating)
+			if not self.options.dry:
+				written[pair.destination.key] = rating
+		try:
+			self.write_ratings(pairs, write)
+		finally:
+			self.default_ratings.add(written)
+
+	def without_default_ratings(self, tracks):
+		"""Leaves out Plex tracks that were only rated because of --include-unrated"""
+		chosen = [track for track in tracks if not self.default_ratings.includes(track.ID, track.rating)]
+		if len(chosen) < len(tracks):
+			self.logger.info('Skipping {} tracks that only have the default rating for unrated tracks'.format(len(tracks) - len(chosen)))
+		return chosen
+
 	def sync_tracks(self):
 		tracks = self.source_player.search_tracks(key="rating", value=True)
+		if self.options.reverse:
+			tracks = self.without_default_ratings(tracks)
 		self.logger.info('Attempting to match {} tracks'.format(len(tracks)))
 		sync_pairs = [TrackPair(self.source_player, self.destination_player, track, self.file_index) for track in tracks]
 
@@ -203,8 +231,7 @@ class PlexSync:
 			self.rate_unrated_tracks(pairs_unrated)
 		pairs_need_update = [pair for pair in sync_pairs if pair.sync_state is SyncState.NEEDS_UPDATE]
 		self.logger.info('Synchronizing {} matching tracks without conflicts'.format(len(pairs_need_update)))
-		for pair in pairs_need_update:
-			pair.sync()
+		self.write_ratings(pairs_need_update, lambda pair: pair.sync())
 
 		pairs_conflicting = [pair for pair in sync_pairs if pair.sync_state is SyncState.CONFLICTING]
 		self.logger.info('{} pairs have conflicting ratings'.format(len(pairs_conflicting)))
@@ -224,9 +251,8 @@ class PlexSync:
 					print('\t[{}]: {}'.format(key, prompt[key]))
 				choice = input('Select how to resolve conflicting rating: ')
 				if choice == '1':
-					for pair in pairs_conflicting:
-						# do what you were going to do anyway
-						pair.sync(force=True)
+					# do what you were going to do anyway
+					self.write_ratings(pairs_conflicting, lambda pair: pair.sync(force=True))
 				elif choice == '2':
 					for pair in pairs_conflicting:
 						# reverse source and destination assignment
@@ -237,12 +263,9 @@ class PlexSync:
 								pair.destination, pair.destination_player, pair.rating_destination,
 								pair.source, pair.source_player, pair.rating_source
 							)
-						pair.sync(force=True)
+					self.write_ratings(pairs_conflicting, lambda pair: pair.sync(force=True))
 				elif choice == '3':
-					for pair in pairs_conflicting:
-						result = pair.resolve_conflict()
-						if not result:
-							break
+					self.write_ratings(pairs_conflicting, lambda pair: pair.resolve_conflict())
 				elif choice == '4':
 					for pair in pairs_conflicting:
 						print('Conflict: {} (Source - {}: {} | Destination - {}: {})'.format(
